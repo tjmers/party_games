@@ -39,7 +39,9 @@ pub async fn create_player(
     let mut tx = state.pool.begin_with(BEGIN_WRITE).await?;
     let game = games::fetch_game(&mut tx, &request.game_id).await?;
     if game.status != GameStatus::Lobby {
-        return Err(AppError::conflict("players can only join while the game is in the lobby"));
+        return Err(AppError::conflict(
+            "players can only join while the game is in the lobby",
+        ));
     }
 
     let player_id = uuid::Uuid::new_v4().to_string();

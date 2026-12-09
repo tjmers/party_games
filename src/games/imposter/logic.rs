@@ -53,7 +53,11 @@ pub fn tally_votes(votes: &[(String, String)], imposter_ids: &[String]) -> Outco
             votes,
         })
         .collect();
-    tally.sort_by(|a, b| b.votes.cmp(&a.votes).then_with(|| a.player_id.cmp(&b.player_id)));
+    tally.sort_by(|a, b| {
+        b.votes
+            .cmp(&a.votes)
+            .then_with(|| a.player_id.cmp(&b.player_id))
+    });
 
     let top = tally.first().map_or(0, |t| t.votes);
     let most_voted: Vec<String> = tally
@@ -99,12 +103,29 @@ mod tests {
 
     #[test]
     fn catches_single_top_voted_imposter() {
-        let votes = vec![vote("a", "c"), vote("b", "c"), vote("c", "a"), vote("d", "c")];
+        let votes = vec![
+            vote("a", "c"),
+            vote("b", "c"),
+            vote("c", "a"),
+            vote("d", "c"),
+        ];
         let outcome = tally_votes(&votes, &ids(&["c"]));
         assert_eq!(outcome.most_voted, ids(&["c"]));
         assert!(outcome.imposters_caught);
-        assert_eq!(outcome.tally[0], VoteTally { player_id: "c".into(), votes: 3 });
-        assert_eq!(outcome.tally[1], VoteTally { player_id: "a".into(), votes: 1 });
+        assert_eq!(
+            outcome.tally[0],
+            VoteTally {
+                player_id: "c".into(),
+                votes: 3
+            }
+        );
+        assert_eq!(
+            outcome.tally[1],
+            VoteTally {
+                player_id: "a".into(),
+                votes: 1
+            }
+        );
     }
 
     #[test]
@@ -117,7 +138,13 @@ mod tests {
 
     #[test]
     fn tie_is_not_caught() {
-        let votes = vec![vote("a", "c"), vote("b", "d"), vote("c", "a"), vote("d", "c"), vote("e", "d")];
+        let votes = vec![
+            vote("a", "c"),
+            vote("b", "d"),
+            vote("c", "a"),
+            vote("d", "c"),
+            vote("e", "d"),
+        ];
         let outcome = tally_votes(&votes, &ids(&["c"]));
         assert_eq!(outcome.most_voted, ids(&["c", "d"]));
         assert!(!outcome.imposters_caught);

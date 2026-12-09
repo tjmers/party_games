@@ -78,13 +78,11 @@ pub struct GameDetail {
 }
 
 pub async fn fetch_game(conn: &mut SqliteConnection, game_id: &str) -> AppResult<Game> {
-    sqlx::query_as::<_, Game>(
-        "SELECT id, game_type, status, created_at FROM games WHERE id = ?",
-    )
-    .bind(game_id)
-    .fetch_optional(conn)
-    .await?
-    .ok_or_else(|| AppError::not_found(format!("game {game_id} not found")))
+    sqlx::query_as::<_, Game>("SELECT id, game_type, status, created_at FROM games WHERE id = ?")
+        .bind(game_id)
+        .fetch_optional(conn)
+        .await?
+        .ok_or_else(|| AppError::not_found(format!("game {game_id} not found")))
 }
 
 pub async fn list_players(conn: &mut SqliteConnection, game_id: &str) -> AppResult<Vec<Player>> {
@@ -141,7 +139,10 @@ pub async fn fetch_settings(conn: &mut SqliteConnection, game: &Game) -> AppResu
     }
 }
 
-pub async fn fetch_game_detail(conn: &mut SqliteConnection, game_id: &str) -> AppResult<GameDetail> {
+pub async fn fetch_game_detail(
+    conn: &mut SqliteConnection,
+    game_id: &str,
+) -> AppResult<GameDetail> {
     let game = fetch_game(conn, game_id).await?;
     let settings = fetch_settings(conn, &game).await?;
     let players = list_players(conn, game_id).await?;

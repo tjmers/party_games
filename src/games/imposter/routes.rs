@@ -40,10 +40,15 @@ pub struct VoteRequest {
     pub target_id: String,
 }
 
-async fn load_game(conn: &mut SqliteConnection, game_id: &str) -> AppResult<(Game, ImposterSettings)> {
+async fn load_game(
+    conn: &mut SqliteConnection,
+    game_id: &str,
+) -> AppResult<(Game, ImposterSettings)> {
     let game = games::fetch_game(conn, game_id).await?;
     if game.game_type != GameType::Imposter {
-        return Err(AppError::bad_request(format!("game {game_id} is not an imposter game")));
+        return Err(AppError::bad_request(format!(
+            "game {game_id} is not an imposter game"
+        )));
     }
     let settings = super::fetch_settings(conn, game_id).await?;
     Ok((game, settings))

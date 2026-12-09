@@ -117,7 +117,10 @@ pub async fn insert_settings(
     Ok(())
 }
 
-pub async fn fetch_settings(conn: &mut SqliteConnection, game_id: &str) -> AppResult<ImposterSettings> {
+pub async fn fetch_settings(
+    conn: &mut SqliteConnection,
+    game_id: &str,
+) -> AppResult<ImposterSettings> {
     sqlx::query_as::<_, ImposterSettings>(
         "SELECT num_imposters FROM imposter_games WHERE game_id = ?",
     )
@@ -165,17 +168,21 @@ pub async fn round_by_number(
 }
 
 async fn count_votes(conn: &mut SqliteConnection, round_id: &str) -> AppResult<i64> {
-    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM imposter_votes WHERE round_id = ?")
-        .bind(round_id)
-        .fetch_one(conn)
-        .await?)
+    Ok(
+        sqlx::query_scalar("SELECT COUNT(*) FROM imposter_votes WHERE round_id = ?")
+            .bind(round_id)
+            .fetch_one(conn)
+            .await?,
+    )
 }
 
 async fn count_players(conn: &mut SqliteConnection, game_id: &str) -> AppResult<i64> {
-    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM players WHERE game_id = ?")
-        .bind(game_id)
-        .fetch_one(conn)
-        .await?)
+    Ok(
+        sqlx::query_scalar("SELECT COUNT(*) FROM players WHERE game_id = ?")
+            .bind(game_id)
+            .fetch_one(conn)
+            .await?,
+    )
 }
 
 async fn imposter_ids(conn: &mut SqliteConnection, round_id: &str) -> AppResult<Vec<String>> {
@@ -188,10 +195,12 @@ async fn imposter_ids(conn: &mut SqliteConnection, round_id: &str) -> AppResult<
 }
 
 async fn prompt_text(conn: &mut SqliteConnection, prompt_id: i64) -> AppResult<String> {
-    Ok(sqlx::query_scalar("SELECT text FROM imposter_prompts WHERE id = ?")
-        .bind(prompt_id)
-        .fetch_one(conn)
-        .await?)
+    Ok(
+        sqlx::query_scalar("SELECT text FROM imposter_prompts WHERE id = ?")
+            .bind(prompt_id)
+            .fetch_one(conn)
+            .await?,
+    )
 }
 
 /// What `player_id` should see this round. Fails if they aren't in the game.
@@ -395,7 +404,9 @@ pub async fn cast_vote(
 ) -> AppResult<Round> {
     let mut round = require_current_round(conn, game_id).await?;
     if round.phase != Phase::Voting {
-        return Err(AppError::conflict("votes can only be cast during the voting phase"));
+        return Err(AppError::conflict(
+            "votes can only be cast during the voting phase",
+        ));
     }
     games::fetch_player_in_game(conn, game_id, voter_id).await?;
     games::fetch_player_in_game(conn, game_id, target_id).await?;

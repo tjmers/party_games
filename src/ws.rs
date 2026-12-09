@@ -117,7 +117,11 @@ async fn send_snapshot(
     Ok(finished)
 }
 
-async fn build_snapshot(state: &AppState, game_id: &str, player_id: Option<&str>) -> AppResult<Value> {
+async fn build_snapshot(
+    state: &AppState,
+    game_id: &str,
+    player_id: Option<&str>,
+) -> AppResult<Value> {
     let mut conn = state.pool.acquire().await?;
     let game = games::fetch_game_detail(&mut conn, game_id).await?;
     let round = match game.game.game_type {
@@ -131,7 +135,12 @@ async fn build_snapshot(state: &AppState, game_id: &str, player_id: Option<&str>
 
 /// Turn a broadcast event into the message for one socket, adding the
 /// player's private assignment to `round_started`.
-async fn personalize(state: &AppState, game_id: &str, player_id: Option<&str>, event: &GameEvent) -> Value {
+async fn personalize(
+    state: &AppState,
+    game_id: &str,
+    player_id: Option<&str>,
+    event: &GameEvent,
+) -> Value {
     if let (GameEvent::RoundStarted { round_number }, Some(player_id)) = (event, player_id) {
         match round_assignment(state, game_id, *round_number, player_id).await {
             Ok(assignment) => {

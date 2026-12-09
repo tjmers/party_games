@@ -17,11 +17,23 @@ const CHANNEL_CAPACITY: usize = 64;
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum GameEvent {
-    PlayerJoined { player: Player },
-    RoundStarted { round_number: i64 },
-    VotingStarted { round_number: i64 },
-    VoteCast { round_number: i64, votes: i64, total: i64 },
-    RoundRevealed { result: RoundResult },
+    PlayerJoined {
+        player: Player,
+    },
+    RoundStarted {
+        round_number: i64,
+    },
+    VotingStarted {
+        round_number: i64,
+    },
+    VoteCast {
+        round_number: i64,
+        votes: i64,
+        total: i64,
+    },
+    RoundRevealed {
+        result: RoundResult,
+    },
     GameEnded,
 }
 
