@@ -1,4 +1,5 @@
 import type { GameDetail, RoundResult } from "../../api/types";
+import { PromptText } from "../../components/ui";
 import { modeLabel } from "./modes";
 import { playerName } from "./state";
 
@@ -19,7 +20,7 @@ export function ResultPanel({ game, result, compact = false }: { game: GameDetai
       </div>
 
       <p className="label">{modeLabel(result.mode)} · The prompt was</p>
-      <p className="prompt">“{result.prompt}”</p>
+      <p className="prompt">“<PromptText text={result.prompt} />”</p>
 
       <p className="label">{imposters.length === 1 ? "The imposter was" : "The imposters were"}</p>
       <p className="imposters">{imposters.join(" & ")}</p>

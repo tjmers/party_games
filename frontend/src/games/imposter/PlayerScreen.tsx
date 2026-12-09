@@ -2,7 +2,7 @@ import { useRef, useState, type Dispatch } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { ApiError, api, socketPaths } from "../../api/client";
 import type { Assignment, GameDetail, Mode, Player, RoundView } from "../../api/types";
-import { Button, Centered, ConnectionDot, ErrorToast, Loading } from "../../components/ui";
+import { Button, Centered, ConnectionDot, ErrorToast, Loading, PromptText } from "../../components/ui";
 import { useAction } from "../../hooks/useAction";
 import { useImposterGame } from "../../hooks/useImposterGame";
 import { session } from "../../lib/session";
@@ -218,7 +218,7 @@ function SecretCard({ assignment, mode }: { assignment: Assignment; mode: Mode |
       ) : (
         <>
           <span className="label">Your prompt</span>
-          <span className="secret-title">{assignment.prompt}</span>
+          <span className="secret-title"><PromptText text={assignment.prompt ?? ""} /></span>
           {display && <span className="secret-how">{display.how}</span>}
         </>
       )}

@@ -1,0 +1,1438 @@
+[
+  {
+    "question": "Point at the person who probably knows the most about <i>Star Wars</i>.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you think would kick butt in the world of <i>Game of Thrones</i>.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who will probably outlive you all.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person with the hardest name to spell.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who lives the farthest away.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person with the worst taste in music.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who probably has the best smelling farts.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person most likely to win <i>Jeopardy!</i>",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person with the smallest feet.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person with the coolest shirt.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who probably swears the most.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the silliest person.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who probably has the deepest, darkest secrets.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person most likely to have “a thing” for mermaids.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who has probably seen the most Disney movies.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who is most likely an organ donor.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who would die first in a horror film.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who probably wakes up the earliest.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who probably has the most unread e-mails.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person wearing the fewest buttons.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who has the most pets.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person least likely to say the word “vagina”.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person born closest to 1989.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person most likely to go to a Renaissance fair.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the most immature person.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who, if they magically swapped bodies with you, would really screw up your life.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who should have their own reality show.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who you suspect watches the most porn.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who has the best laugh.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person most capable of dunking a basketball.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person with the deepest voice.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who looks the most like Tom Cruise.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who probably has the most speeding tickets.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who most likely has the holiest underwear.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person most likely to win a spelling bee.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you’d most like to hear read an entire book.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person the government is most likely to be spying on.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the biggest sports fan.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who probably most recently kissed someone.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person with the worst memory.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you think would make a great James Bond.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you think has the tiniest bladder.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at someone you’d hire as a bouncer.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person most likely to be sorted into House Gryffindor. (it’s a Harry Potter thing)",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you would most want to share a two person horse costume with.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person furthest away from you.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you suspect is hardest to make angry.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person most likely to scream if they saw a rat.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person with the prettiest hands.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who probably reads the most.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you’ve never heard fart.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you would want on your team when playing a trivia game.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who probably likes the worst movies.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person most likely to refer to themselves as a “foodie.”",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at someone who does NOT have brown eyes.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person most likely to get into a prolonged argument on the internet.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at someone wearing something on their wrist.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person whose birthday will be next.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you would most enjoy dunking in a dunk tank.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the smoothest talker.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at someone who is probably a dog lover.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you would like to see in a big teddy bear costume.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person whose thoughts you would most like to hear.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who would struggle the most if they had to be a vegan.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you would most like to see attempt an impression of Kim Kardashian.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person in this group you’ve texted most recently.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who you suspect has the tidiest underwear drawer.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who would make the best vampire.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person with the best fashion sense.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at a person who has accused you of being the Faker.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you last pointed at.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who is most addicted to their phone.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you’ve known the longest.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who probably says “bro” the most.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point your finger at the youngest person in the room.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point your finger at the person who most likely watches <i>Big Bang Theory</i>.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point your finger at the person most likely to own leather pants.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who would make the best politician.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who you’ve told the most secrets to.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who’s the worst dancer.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who looks the most like a cop.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you think is most capable of murder.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you like the best.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you suspect has the grossest poops.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point to the person you think you’d have the best chance of beating in a fight.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you’d eat if you all crashed in the Alps.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you’d MOST want your mother to make out with (and it has to be someone).",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you think would give the best hugs.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person who smells the best.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you suspect is the most well-traveled.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you’d want to be trapped on a desert island with.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you suspect is the worst at this game.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you think is most likely to be a total pervert.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you think is the happiest in general.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you’re most likely to give a high five to.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at someone you want to know better.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you most want to see dance dance dance!",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person whose name is closest to yours alphabetically.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person with the best hair.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person that looks the MOST like you.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you suspect is closest to you in age.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the person you’ve had the most disagreements with.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at someone with the same color eyes as you.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at a person who is wearing red or green.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at someone shorter than you (or at yourself).",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at someone you haven’t pointed at yet.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at someone you are confident is NOT the Faker.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Point at the last person you heard speak.",
+    "type": "Pointing"
+  },
+  {
+    "question": "Hold up as many fingers as cups of coffee you’ve had today.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as people living in your home, right now.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as NFL games you’ve attended in the last year.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as tattoos you have.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up the number of fingers that represent the hour you wake up each morning.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as Alfred Hitchcock movies you’ve seen.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as times you wash your bed sheets in a month.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as days in a row you’d typically use the same bath towel.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as TV judge shows you can name off the top of your head.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as Batman movies you’ve seen.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as months that have 30 days.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as there are Canadian provinces... probably.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as cards you’re usually dealt in poker.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as bottles of wine are in your house.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as number of dates required before you believe there should be nudity.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as years you think the American Civil War lasted.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as times you’ve done the “walk of shame.”",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as times you’ve pooped in the woods.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as you did last time.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as toppings you typically order on a pizza.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as sequels you think there are to <i>The Fast and the Furious</i>.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as times per week you think is healthy for a couple to have sex.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers, with ten being the most excited, that would represent your enthusiasm for going to a magic show.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as you think your last name ranks alphabetically amongst the other players.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as teams you think there are in the NFC West.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as one dollar bills you currently have in your wallet.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as pockets you have on your outfit right now.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as video game consoles you own.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up the number of fingers that represent the age you were when you stopped believing in Santa.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as there were friends on <i>Friends</i>.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as you want on your left hand, but half that on your right.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as presidential elections you’ve lived through.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as members of the Three Stooges you can name.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up an odd number of fingers if you have an outie belly button, an even number if you have an innie.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up your fingers to show how many cats are too many cats to own.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as cars you’ve owned in your lifetime.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as pets you currently have.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as pairs of shoes you own.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as holes in your underwear (including holes to pee out of).",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as hours since you last pooped.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as the last number in the year you were born.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as cavities you’ve gotten as an adult.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers to match the number of e’s in your last name.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up the number of fingers you think Homer Simpson has.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up half as many fingers as testicles in this room.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up five fingers if your name starts with J. Seven if not.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers that your longest fart ever lasted in seconds.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as steaks you’ve eaten in the last month.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as what time you got up today.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as you want on your LEFT hand.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as pizza slices you’ve had this week.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as times you’ve been pulled over for speeding.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as good movies you think Adam Sandler has made.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as layers you’re currently wearing.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as One Direction members you can name.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up the fingers that represent half your shoe size.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up the minimum number of fingers you need to wipe your butt.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as times you usually go to the gym each week.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as drinks it takes to get you drunk.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as players in this game.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as video services you pay for (Netflix, Hulu, etc.)",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up just your outer fingers.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as times you’ve been fired from a job.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up the amount of fingers as <i>Harry Potter</i> books you’ve read.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up the amount of fingers, with ten being the highest, that represents how handy you consider yourself around the house.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as times you’ve shaved your legs this month.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up a finger for every ten minutes it typically takes you to get to work in the morning.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as social media apps you have on your phone.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up a finger for every ten dollars in cash you have on your person right now (just guess, don’t pull out your wallet).",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as flights you’ve been on in the last year.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up an odd number of fingers if you were born between June and December.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as sports jerseys you own.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up the number of fingers that represents how tall your ideal mate is to the nearest foot.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as nipples you think a normal dog should have.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up the amount of fingers that represents how many Weird Al songs you could listen to in a row before getting annoyed.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as colleges you’ve attended.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as the minimum number of nice shoes a grown-up man should own.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as rolls of toilet paper your house goes through in a typical week.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up the number of fingers that equals the age you were when you were potty trained (probably).",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up an amount of fingers that is also a prime number.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as years it’s been since you’ve been to the dentist.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as times you’ve watched all of <i>The Lord of the Rings</i>.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as Dave Matthews albums you’ve owned.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as uncles you have.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as seasons of <i>The Walking Dead</i> you’ve watched.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as extra ingredients you add to a typical cup of coffee.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as dates you would need to go on to call someone your boyfriend/girlfriend.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as number of Pixar films you’ve seen this year.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as pancakes you would typically eat in a stack.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as there are continents.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up the amount of fingers, with ten being love and zero being hate, that express your admiration for Justin Bieber.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as times you’ve showered this week.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as siblings you have.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as dolls are in your house.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as alcoholic drinks you’ve had in the last 24 hours.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as car accidents you’ve been in.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as foreign countries you’ve visited.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as times you’ve seen the movie <i>The Shawshank Redemption</i>.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up the number of fingers that represents your favorite <i>Star Wars</i> movie, by episode. Episode IV is <i>Star Wars: A New Hope</i>, for instance.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as books you’ve read in the last half year.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as hours of television you watch on an average night.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as times you’ve been punched.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up the number of fingers that represents what you did in the bathroom last time you went to the bathroom.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up the maximum number of fingers you think you could comfortably fit in your mouth.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as miles you’d guess you walk on an average day.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as times you’ve been the Faker.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up an even number of fingers.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up an odd number of fingers.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up more than five fingers, but less than nine.",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up as many fingers as feet you are tall. (Example: 5 feet tall, five fingers)",
+    "type": "Counting"
+  },
+  {
+    "question": "Hold up a number of fingers you have NOT held up yet this game.",
+    "type": "Counting"
+  },
+  {
+    "question": "Raise your hand if you’ve seen someone in this room naked.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have an active Tinder account.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if someone has blocked you on Twitter.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve been to a strip club in the past 2 years.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you believe in ghosts.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve continued eating some food after finding a hair in it.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you still have your wisdom teeth.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve taken a selfie this week.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve cried in a movie theater recently.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have hairy arms.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve been shushed in a movie theater.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you currently have a condom in your wallet or purse.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you own a king size bed.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve changed a flat tire.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have blonde hair.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever gone skinny dipping.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever carried a protest sign.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if a significant other has watched you pee.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve had sex in a public place.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have NOT done laundry in over a week.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever written an angry review on Yelp.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have seen <i>Citizen Kane</i>.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever lied about who you voted for.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if there is a dead, stuffed animal in your home.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have a food allergy.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have brown eyes.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have NO piercings.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if your shirt buttons.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever been caught masturbating.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you own a pair of Crocs.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have ever had stitches.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever measured a penis.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you own anything made by Nerf.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’re wearing perfume or cologne today.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’re wearing panties.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have product in your hair.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve cried during a date.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you are enjoying an alcoholic beverage.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have a naked picture of yourself somewhere.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you played a sport in high school.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’re drunk right now.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you lost your virginity before you were 20.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have a candle near your toilet.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you know who Andy Cohen is.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you got a haircut recently.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you can explain the infield fly rule.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever touched a snake.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve been to a live professional wrestling match.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve seen <i>Steel Magnolias</i>.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve quoted <i>The Simpsons</i> in the last week.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever worn a cheerleading outfit.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you own a fondue pot.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you sleep with a security blanket or stuffed animal.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have ever owned a wacky hat.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you NEVER got detention in high school.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you sometimes sleep naked.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have a hidden tattoo.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’re a Millennial.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you are friends with an ex on Facebook.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have children.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have stolen someone else’s lunch (accidentally or on purpose).",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you read all the <i>Harry Potter</i> books.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’re wearing any jewelry.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever been on a skateboard.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have a hairy butt.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve been mugged.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have dimples.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you kind of acted like a bully in school.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever been pulled over for speeding.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you are wearing any sort of lucky charm.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you volunteer somewhere.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve seen any of the Chipmunk movies.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you might have seen a UFO.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you can speak a language other than English.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you like Taylor Swift’s music even a little bit.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever stayed awake for over 48 hours.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you own a hockey jersey.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever been thrown out of a place (an event, restaurant, etc).",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have ever thrown up in public.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have a W in any part of your name.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever worked as a babysitter.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever snuck into a movie without paying.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever been in a long-distance relationship.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you often go by a nickname.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you like to sing.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise you hand if you’ve seen <i>Game of Thrones</i>.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve pooped today.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever had a finger in your butt (doctors count).",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever shoplifted.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you currently have a bra in your house.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you showered today.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever been punched.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you like to drink whiskey.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever taken a picture of yourself naked.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you look at your own poop.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve pooped your pants as an adult.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you drank alcohol before the age of 18.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever fallen asleep in a movie theater.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever vomited on a plane.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever had another person’s vomit on your clothes.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve spit in someone else’s food.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you like games.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you regularly get 7 or more hours of sleep.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hands if you’ve ever worn handcuffs for any reason.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve kissed someone on the first date.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever been in a car accident.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you sometimes don’t wear underwear.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever peed in the shower.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve ever donated blood.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’ve farted since this game started.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you were born before 1983.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you wish you had more hair.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you’re wearing any red… anywhere.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you have an A in any part of your name (middle name counts).",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you need glasses or contacts.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if your last name is longer than your first name.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you dislike dogs.",
+    "type": "Hands"
+  },
+  {
+    "question": "Raise your hand if you do NOT have any children… that you know of.",
+    "type": "Hands"
+  },
+  {
+    "question": "Grab something blue.",
+    "type": "Object"
+  },
+  {
+    "question": "Grab something you could use as a hat.",
+    "type": "Object"
+  },
+  {
+    "question": "Grab the softest thing you can reach.",
+    "type": "Object"
+  },
+  {
+    "question": "Grab something you would bring to a desert island.",
+    "type": "Object"
+  },
+  {
+    "question": "Grab something that makes a noise.",
+    "type": "Object"
+  },
+  {
+    "question": "Grab something older than you.",
+    "type": "Object"
+  },
+  {
+    "question": "Grab something you could write with.",
+    "type": "Object"
+  },
+  {
+    "question": "Grab something that fits in your pocket.",
+    "type": "Object"
+  },
+  {
+    "question": "Grab something round.",
+    "type": "Object"
+  },
+  {
+    "question": "Grab something you'd give as a terrible gift.",
+    "type": "Object"
+  },
+  {
+    "question": "Act out your favourite sport.",
+    "type": "Emote"
+  },
+  {
+    "question": "Act out how you feel on a Monday morning.",
+    "type": "Emote"
+  },
+  {
+    "question": "Act out your dream job.",
+    "type": "Emote"
+  },
+  {
+    "question": "Act out your favourite animal.",
+    "type": "Emote"
+  },
+  {
+    "question": "Act out what you do when you get home.",
+    "type": "Emote"
+  },
+  {
+    "question": "Act out your reaction to winning the lottery.",
+    "type": "Emote"
+  },
+  {
+    "question": "Act out your favourite food.",
+    "type": "Emote"
+  },
+  {
+    "question": "Act out how you dance at a wedding.",
+    "type": "Emote"
+  },
+  {
+    "question": "Act out stepping on a LEGO brick.",
+    "type": "Emote"
+  },
+  {
+    "question": "Act out your morning routine.",
+    "type": "Emote"
+  },
+  {
+    "question": "Act out your favourite movie.",
+    "type": "Emote"
+  },
+  {
+    "question": "Act out the weather today.",
+    "type": "Emote"
+  }
+]

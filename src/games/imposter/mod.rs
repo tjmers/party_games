@@ -27,6 +27,7 @@
 //! revealed. [`timers`] fires the deadlines.
 
 pub mod logic;
+pub mod prompts;
 pub mod routes;
 pub mod timers;
 

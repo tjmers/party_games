@@ -55,3 +55,15 @@ export function Loading({ label = "Connecting…" }: { label?: string }) {
     </Centered>
   );
 }
+
+/**
+ * A prompt's text. Prompts may italicise titles with `<i>…</i>`; those tags
+ * become `<em>` and any other markup is shown as plain text.
+ */
+export function PromptText({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/<i>(.*?)<\/i>/g).map((part, i) => (i % 2 === 1 ? <em key={i}>{part}</em> : part))}
+    </>
+  );
+}

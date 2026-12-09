@@ -5,7 +5,8 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
 };
 
-/// Open a connection pool and run pending migrations.
+/// Open a connection pool, run pending migrations and load the built-in
+/// imposter prompts into an empty database.
 ///
 /// An in-memory URL (`sqlite::memory:`) is pinned to a single long-lived
 /// connection, since every new in-memory connection would otherwise be a
@@ -32,6 +33,7 @@ pub async fn connect(url: &str) -> Result<SqlitePool, sqlx::Error> {
 
     let pool = pool_options.connect_with(options).await?;
     sqlx::migrate!("./migrations").run(&pool).await?;
+    crate::games::imposter::prompts::seed(&pool).await?;
     Ok(pool)
 }
 

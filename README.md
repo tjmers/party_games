@@ -64,7 +64,7 @@ npm run dev       # dev server on :5173, proxying /api (REST + WebSockets) to :6
 | `RUST_LOG`     | `party_games=info,tower_http=info` |
 | `STATIC_DIR`   | `frontend/dist`                    |
 
-Migrations in `migrations/` run on startup.
+Migrations in `migrations/` run on startup. The imposter prompts come from `data/imposter_prompts.json`, which is compiled into the server and loaded on startup when the prompts table is empty. To pick up changes to the file in an existing database, delete the database and restart. A prompt can italicise a title with `<i>…</i>`.
 
 When `frontend/dist` exists, the server serves it, falling back to `index.html` for client-side routes. Set `STATIC_DIR` to serve the build from somewhere else. Unknown `/api/...` paths still return a JSON 404.
 
