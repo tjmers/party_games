@@ -2,8 +2,9 @@
 //! connect, then every [`GameEvent`] for the game.
 //!
 //! - `GET /api/v1/game/{game_id}/ws?player_id=...`: when a `player_id` is
-//!   given, `round_started` events (and the snapshot) include that player's
-//!   secret assignment: their prompt, or that they are an imposter.
+//!   given, `round_started` and `mode_chosen` events (and the snapshot)
+//!   include that player's secret assignment once the round has a mode:
+//!   their prompt, or that they are an imposter.
 //! - `GET /api/v1/game/{game_id}/imposter/tv`: a shared screen. Never gets
 //!   secrets. Its snapshot lists who has voted, and every phase change is
 //!   followed by a `phase_changed` message.
@@ -192,7 +193,8 @@ async fn build_snapshot(state: &AppState, game_id: &str, viewer: &Viewer) -> App
 }
 
 /// Turn a broadcast event into the messages for one socket: a player's
-/// private assignment is added to `round_started`, and a TV gets a
+/// private assignment is added to `round_started` (once there is a mode)
+/// and `mode_chosen`, and a TV gets a
 /// `phase_changed` after each event that moves the round to a new phase.
 async fn personalize(
     state: &AppState,
@@ -201,13 +203,22 @@ async fn personalize(
     event: &GameEvent,
 ) -> Vec<Value> {
     let mut message = serde_json::to_value(event).expect("game events always serialize");
-    if let (GameEvent::RoundStarted { round_number, .. }, Some(player_id)) =
-        (event, viewer.player_id())
-    {
-        match round_assignment(state, game_id, *round_number, player_id).await {
+    let assigned_round = match event {
+        GameEvent::RoundStarted {
+            round_number,
+            mode: Some(_),
+            ..
+        }
+        | GameEvent::ModeChosen { round_number, .. } => Some(*round_number),
+        _ => None,
+    };
+    if let (Some(round_number), Some(player_id)) = (assigned_round, viewer.player_id()) {
+        match round_assignment(state, game_id, round_number, player_id).await {
             Ok(assignment) => message["assignment"] = json!(assignment),
             Err(e) => tracing::error!(game_id, player_id, error = %e, "failed to load assignment"),
         }
+    }
+    if viewer.player_id().is_some() {
         return vec![message];
     }
 
@@ -227,7 +238,12 @@ async fn personalize(
 /// The phase a round is in right after `event`, for events that change it.
 fn phase_change(event: &GameEvent) -> Option<(i64, Phase)> {
     match event {
-        GameEvent::RoundStarted { round_number, .. } => Some((*round_number, Phase::Answering)),
+        GameEvent::RoundStarted {
+            round_number,
+            phase,
+            ..
+        } => Some((*round_number, *phase)),
+        GameEvent::ModeChosen { round_number, .. } => Some((*round_number, Phase::Answering)),
         GameEvent::VotingStarted { round_number, .. } => Some((*round_number, Phase::Voting)),
         GameEvent::RoundRevealed { result, .. } => Some((result.round_number, Phase::Revealed)),
         _ => None,

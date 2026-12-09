@@ -6,14 +6,18 @@ use std::{
 use serde::Serialize;
 use tokio::sync::broadcast;
 
-use crate::games::{Player, imposter::RoundResult};
+use crate::games::{
+    Player,
+    imposter::{Mode, Phase, RoundResult},
+};
 
 const CHANNEL_CAPACITY: usize = 64;
 
 /// Events broadcast to every WebSocket subscribed to a game.
 ///
 /// These never carry secret information (who the imposters are, or the
-/// prompt). Sockets personalize `RoundStarted` for their own player.
+/// prompt). Sockets personalize `RoundStarted` and `ModeChosen` for their
+/// own player.
 ///
 /// Times are milliseconds since the Unix epoch on the server's clock. Every
 /// socket message also carries `server_time` so clients can correct for
@@ -24,8 +28,21 @@ pub enum GameEvent {
     PlayerJoined {
         player: Player,
     },
+    /// A round started: in `choosing` while `chooser_id` picks the mode,
+    /// or straight in `answering` when the game has only one mode.
     RoundStarted {
         round_number: i64,
+        phase: Phase,
+        chooser_id: Option<String>,
+        mode: Option<Mode>,
+        /// When choosing, or reading, runs out.
+        deadline: Option<i64>,
+    },
+    /// The round's mode was picked (by the chooser, or at random when time
+    /// ran out). Reading starts.
+    ModeChosen {
+        round_number: i64,
+        mode: Mode,
         /// When reading time runs out.
         deadline: Option<i64>,
     },

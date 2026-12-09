@@ -1,12 +1,18 @@
 //! The "imposter" game.
 //!
 //! Each round, `num_imposters` players are secretly chosen as imposters.
-//! Everyone else is shown the same yes/no prompt. Players answer in person
-//! (thumbs up/down), then vote on who they think an imposter is.
+//! Everyone else is shown the same prompt. Players answer in person, in the
+//! way the round's [`Mode`] says (raising a hand, pointing at someone,
+//! holding up fingers, grabbing an object or acting it out), then vote on
+//! who they think an imposter is.
 //!
-//! A round moves through `answering` -> `voting` -> `revealed`, driven by
-//! timers set when the game is created:
+//! A round moves through `choosing` -> `answering` -> `voting` -> `revealed`,
+//! driven by timers set when the game is created:
 //!
+//! - `choosing`: a player picks the round's mode from the game's enabled
+//!   modes. Choosers are drawn at random without replacement: nobody picks
+//!   twice until everyone has picked once. If `choose_seconds` runs out, a
+//!   mode is picked at random. Games with a single mode skip this phase.
 //! - `answering`: players read their question and press ready. Once all are
 //!   ready, or `read_seconds` runs out, a countdown starts that ends at
 //!   `answer_at`, when everyone answers at once. Voting opens
@@ -42,10 +48,44 @@ pub const MIN_CREWMATES: usize = 2;
 pub const MIN_TIMER_SECONDS: u32 = 3;
 pub const MAX_TIMER_SECONDS: u32 = 300;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, sqlx::FromRow)]
+/// How players answer a round's prompt. The catalog, with which modes are
+/// enabled by default, is the `imposter_modes` table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "TEXT", rename_all = "snake_case")]
+pub enum Mode {
+    /// Raise your hand (or not).
+    RaiseHand,
+    /// Point at someone.
+    Point,
+    /// Hold up a number of fingers.
+    Fingers,
+    /// Grab an object.
+    Object,
+    /// Act something out.
+    Emote,
+}
+
+/// A row of the mode catalog.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct ModeInfo {
+    pub id: Mode,
+    pub name: String,
+    pub enabled_by_default: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct ImposterSettings {
     pub num_imposters: u32,
     pub num_rounds: u32,
+    /// The modes rounds can be played in. Left out or empty when creating a
+    /// game, the modes enabled by default.
+    #[serde(default)]
+    #[sqlx(skip)]
+    pub modes: Vec<Mode>,
+    /// How long the chooser gets to pick the round's mode.
+    #[serde(default = "default_choose_seconds")]
+    pub choose_seconds: u32,
     /// How long players get to read their question before the countdown.
     #[serde(default = "default_read_seconds")]
     pub read_seconds: u32,
@@ -55,6 +95,10 @@ pub struct ImposterSettings {
     /// How long the results stay up before the next round starts.
     #[serde(default = "default_results_seconds")]
     pub results_seconds: u32,
+}
+
+fn default_choose_seconds() -> u32 {
+    15
 }
 
 fn default_read_seconds() -> u32 {
@@ -114,7 +158,11 @@ impl ImposterSettings {
                 "num_rounds must be between 1 and {MAX_ROUNDS}"
             )));
         }
+        if self.modes.is_empty() {
+            return Err(AppError::bad_request("at least one mode must be enabled"));
+        }
         for (name, value) in [
+            ("choose_seconds", self.choose_seconds),
             ("read_seconds", self.read_seconds),
             ("vote_seconds", self.vote_seconds),
             ("results_seconds", self.results_seconds),
@@ -137,12 +185,18 @@ impl ImposterSettings {
     pub fn min_players(&self) -> usize {
         self.num_imposters as usize + MIN_CREWMATES
     }
+
+    /// Whether a player picks each round's mode.
+    pub fn has_choice(&self) -> bool {
+        self.modes.len() > 1
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(rename_all = "snake_case")]
 pub enum Phase {
+    Choosing,
     Answering,
     Voting,
     Revealed,
@@ -153,9 +207,14 @@ pub struct Round {
     pub id: String,
     pub game_id: String,
     pub round_number: i64,
-    pub prompt_id: i64,
     pub phase: Phase,
-    /// When the round's current step ends (ms since the epoch): reading,
+    /// Who picks the mode. `None` when the game has only one mode.
+    pub chooser_id: Option<String>,
+    /// `None` while choosing.
+    pub mode: Option<Mode>,
+    /// `None` while choosing.
+    pub prompt_id: Option<i64>,
+    /// When the round's current step ends (ms since the epoch): choosing, reading,
     /// the countdown plus showing answers, voting, or the results before the
     /// next round. `None` once revealed if there is no next round.
     pub deadline: Option<i64>,
@@ -189,6 +248,7 @@ pub struct OwnVote {
 #[derive(Debug, Clone, Serialize)]
 pub struct RoundResult {
     pub round_number: i64,
+    pub mode: Mode,
     pub prompt: String,
     pub imposter_ids: Vec<String>,
     pub votes: Vec<Vote>,
@@ -198,12 +258,14 @@ pub struct RoundResult {
 }
 
 /// The state of a round as seen by a client. `assignment` and `own_vote`
-/// are only present when a `player_id` was supplied; `result` only once the
-/// round is revealed.
+/// are only present when a `player_id` was supplied (and `assignment` only
+/// once the mode is chosen); `result` only once the round is revealed.
 #[derive(Debug, Clone, Serialize)]
 pub struct RoundView {
     pub round_number: i64,
     pub phase: Phase,
+    pub chooser_id: Option<String>,
+    pub mode: Option<Mode>,
     pub deadline: Option<i64>,
     pub answer_at: Option<i64>,
     /// Players who have read their question, in a stable order.
@@ -220,6 +282,7 @@ pub struct RoundView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
     RoundStarted,
+    ModeChosen,
     CountdownStarted,
     VotingStarted,
     Revealed { game_finished: bool },
@@ -234,35 +297,79 @@ pub async fn insert_settings(
     game_id: &str,
     settings: &ImposterSettings,
 ) -> AppResult<()> {
+    let mut settings = settings.clone();
+    if settings.modes.is_empty() {
+        settings.modes = default_modes(conn).await?;
+    }
     settings.validate()?;
     sqlx::query(
         "INSERT INTO imposter_games
-             (game_id, num_imposters, num_rounds, read_seconds, vote_seconds, results_seconds)
-         VALUES (?, ?, ?, ?, ?, ?)",
+             (game_id, num_imposters, num_rounds, choose_seconds, read_seconds, vote_seconds,
+              results_seconds)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(game_id)
     .bind(settings.num_imposters)
     .bind(settings.num_rounds)
+    .bind(settings.choose_seconds)
     .bind(settings.read_seconds)
     .bind(settings.vote_seconds)
     .bind(settings.results_seconds)
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
+    for mode in &settings.modes {
+        sqlx::query("INSERT OR IGNORE INTO imposter_game_modes (game_id, mode) VALUES (?, ?)")
+            .bind(game_id)
+            .bind(mode)
+            .execute(&mut *conn)
+            .await?;
+    }
     Ok(())
+}
+
+/// Every mode, in display order.
+pub async fn list_modes(conn: &mut SqliteConnection) -> AppResult<Vec<ModeInfo>> {
+    Ok(sqlx::query_as::<_, ModeInfo>(
+        "SELECT id, name, enabled_by_default FROM imposter_modes ORDER BY sort_order",
+    )
+    .fetch_all(conn)
+    .await?)
+}
+
+/// The modes a new game gets when it doesn't name any.
+async fn default_modes(conn: &mut SqliteConnection) -> AppResult<Vec<Mode>> {
+    Ok(list_modes(conn)
+        .await?
+        .into_iter()
+        .filter(|m| m.enabled_by_default)
+        .map(|m| m.id)
+        .collect())
 }
 
 pub async fn fetch_settings(
     conn: &mut SqliteConnection,
     game_id: &str,
 ) -> AppResult<ImposterSettings> {
-    sqlx::query_as::<_, ImposterSettings>(
-        "SELECT num_imposters, num_rounds, read_seconds, vote_seconds, results_seconds
+    let mut settings = sqlx::query_as::<_, ImposterSettings>(
+        "SELECT num_imposters, num_rounds, choose_seconds, read_seconds, vote_seconds,
+                results_seconds
          FROM imposter_games WHERE game_id = ?",
     )
     .bind(game_id)
-    .fetch_optional(conn)
+    .fetch_optional(&mut *conn)
     .await?
-    .ok_or_else(|| AppError::not_found(format!("imposter settings for game {game_id} not found")))
+    .ok_or_else(|| {
+        AppError::not_found(format!("imposter settings for game {game_id} not found"))
+    })?;
+    settings.modes = sqlx::query_scalar(
+        "SELECT gm.mode FROM imposter_game_modes gm
+         JOIN imposter_modes m ON m.id = gm.mode
+         WHERE gm.game_id = ? ORDER BY m.sort_order",
+    )
+    .bind(game_id)
+    .fetch_all(conn)
+    .await?;
+    Ok(settings)
 }
 
 // ---------------------------------------------------------------------------
@@ -272,7 +379,8 @@ pub async fn fetch_settings(
 /// The latest round of a game, whatever its phase.
 pub async fn current_round(conn: &mut SqliteConnection, game_id: &str) -> AppResult<Option<Round>> {
     Ok(sqlx::query_as::<_, Round>(
-        "SELECT id, game_id, round_number, prompt_id, phase, deadline, answer_at
+        "SELECT id, game_id, round_number, phase, chooser_id, mode, prompt_id, deadline,
+                answer_at
          FROM imposter_rounds WHERE game_id = ? ORDER BY round_number DESC LIMIT 1",
     )
     .bind(game_id)
@@ -292,7 +400,8 @@ pub async fn round_by_number(
     round_number: i64,
 ) -> AppResult<Round> {
     sqlx::query_as::<_, Round>(
-        "SELECT id, game_id, round_number, prompt_id, phase, deadline, answer_at
+        "SELECT id, game_id, round_number, phase, chooser_id, mode, prompt_id, deadline,
+                answer_at
          FROM imposter_rounds WHERE game_id = ? AND round_number = ?",
     )
     .bind(game_id)
@@ -365,7 +474,10 @@ async fn own_vote(
     .await?)
 }
 
-async fn prompt_text(conn: &mut SqliteConnection, prompt_id: i64) -> AppResult<String> {
+async fn prompt_text(conn: &mut SqliteConnection, round: &Round) -> AppResult<String> {
+    let prompt_id = round.prompt_id.ok_or_else(|| {
+        AppError::conflict(format!("round {} has no prompt yet", round.round_number))
+    })?;
     Ok(
         sqlx::query_scalar("SELECT text FROM imposter_prompts WHERE id = ?")
             .bind(prompt_id)
@@ -391,7 +503,7 @@ pub async fn assignment(
     let prompt = if is_imposter {
         None
     } else {
-        Some(prompt_text(conn, round.prompt_id).await?)
+        Some(prompt_text(conn, round).await?)
     };
     Ok(Assignment {
         player_id: player_id.to_string(),
@@ -401,7 +513,10 @@ pub async fn assignment(
 }
 
 pub async fn round_result(conn: &mut SqliteConnection, round: &Round) -> AppResult<RoundResult> {
-    let prompt = prompt_text(conn, round.prompt_id).await?;
+    let prompt = prompt_text(conn, round).await?;
+    let mode = round.mode.ok_or_else(|| {
+        AppError::conflict(format!("round {} has no mode yet", round.round_number))
+    })?;
     let imposter_ids = imposter_ids(conn, &round.id).await?;
     let votes = sqlx::query_as::<_, Vote>(
         "SELECT voter_id, target_id FROM imposter_votes WHERE round_id = ? ORDER BY voter_id",
@@ -418,6 +533,7 @@ pub async fn round_result(conn: &mut SqliteConnection, round: &Round) -> AppResu
 
     Ok(RoundResult {
         round_number: round.round_number,
+        mode,
         prompt,
         imposter_ids,
         votes,
@@ -433,10 +549,14 @@ pub async fn round_view(
     player_id: Option<&str>,
 ) -> AppResult<RoundView> {
     let (assignment, own_vote) = match player_id {
-        Some(pid) => (
-            Some(assignment(conn, round, pid).await?),
-            own_vote(conn, &round.id, pid).await?,
-        ),
+        Some(pid) => {
+            games::fetch_player_in_game(conn, &round.game_id, pid).await?;
+            let assignment = match round.phase {
+                Phase::Choosing => None,
+                _ => Some(assignment(conn, round, pid).await?),
+            };
+            (assignment, own_vote(conn, &round.id, pid).await?)
+        }
         None => (None, None),
     };
     let result = match round.phase {
@@ -446,6 +566,8 @@ pub async fn round_view(
     Ok(RoundView {
         round_number: round.round_number,
         phase: round.phase,
+        chooser_id: round.chooser_id.clone(),
+        mode: round.mode,
         deadline: round.deadline,
         answer_at: round.answer_at,
         ready_ids: ready_ids(conn, &round.id).await?,
@@ -462,8 +584,9 @@ pub async fn round_view(
 // the current time from [`now_ms`].
 // ---------------------------------------------------------------------------
 
-/// Start the next round: pick a prompt and the imposters, and start the
-/// reading timer.
+/// Start the next round. With more than one mode, a chooser is drawn and
+/// the round waits for them to pick; otherwise it goes straight to
+/// answering in the game's only mode.
 pub async fn start_round(
     conn: &mut SqliteConnection,
     game: &Game,
@@ -489,64 +612,170 @@ pub async fn start_round(
         )));
     }
 
-    let player_ids: Vec<String> = games::list_players(conn, &game.id)
-        .await?
-        .into_iter()
-        .map(|p| p.id)
-        .collect();
+    let player_count = count_players(conn, &game.id).await? as usize;
     let min_players = settings.min_players();
-    if player_ids.len() < min_players {
+    if player_count < min_players {
         return Err(AppError::bad_request(format!(
             "need at least {min_players} players to start a round with {} imposter(s), have {}",
-            settings.num_imposters,
-            player_ids.len()
+            settings.num_imposters, player_count
         )));
     }
 
-    // Prefer prompts this game hasn't seen yet; recycle once all are used.
-    let mut prompt_ids: Vec<i64> = sqlx::query_scalar(
-        "SELECT id FROM imposter_prompts
-         WHERE id NOT IN (SELECT prompt_id FROM imposter_rounds WHERE game_id = ?)",
-    )
-    .bind(&game.id)
-    .fetch_all(&mut *conn)
-    .await?;
-    if prompt_ids.is_empty() {
-        prompt_ids = sqlx::query_scalar("SELECT id FROM imposter_prompts")
-            .fetch_all(&mut *conn)
-            .await?;
-    }
-
-    let (prompt_id, imposters) = {
-        let mut rng = rand::rng();
-        let prompt_id = *logic::pick_one(&mut rng, &prompt_ids)
-            .ok_or_else(|| AppError::conflict("no prompts are available"))?;
-        let imposters =
-            logic::pick_imposters(&mut rng, &player_ids, settings.num_imposters as usize);
-        (prompt_id, imposters)
+    let chooser_id = if settings.has_choice() {
+        let counts = chooser_counts(conn, &game.id).await?;
+        logic::pick_chooser(&mut rand::rng(), &counts).cloned()
+    } else {
+        None
     };
 
-    let round = Round {
+    let mut round = Round {
         id: uuid::Uuid::new_v4().to_string(),
         game_id: game.id.clone(),
         round_number: previous.map_or(1, |r| r.round_number + 1),
-        prompt_id,
-        phase: Phase::Answering,
-        deadline: Some(now + timing.seconds(settings.read_seconds)),
+        phase: Phase::Choosing,
+        chooser_id,
+        mode: None,
+        prompt_id: None,
+        deadline: Some(now + timing.seconds(settings.choose_seconds)),
         answer_at: None,
     };
     sqlx::query(
-        "INSERT INTO imposter_rounds (id, game_id, round_number, prompt_id, phase, deadline)
+        "INSERT INTO imposter_rounds (id, game_id, round_number, phase, chooser_id, deadline)
          VALUES (?, ?, ?, ?, ?, ?)",
     )
     .bind(&round.id)
     .bind(&round.game_id)
     .bind(round.round_number)
-    .bind(round.prompt_id)
     .bind(round.phase)
+    .bind(&round.chooser_id)
     .bind(round.deadline)
     .execute(&mut *conn)
     .await?;
+
+    sqlx::query("UPDATE games SET status = 'in_progress' WHERE id = ? AND status = 'lobby'")
+        .bind(&game.id)
+        .execute(&mut *conn)
+        .await?;
+
+    if !settings.has_choice() {
+        let mode = *settings
+            .modes
+            .first()
+            .ok_or_else(|| AppError::conflict("the game has no modes enabled"))?;
+        begin_answering(conn, &mut round, settings, mode, timing, now).await?;
+    }
+    Ok(round)
+}
+
+/// Every player in the game with how many rounds they have picked the mode
+/// for, in join order.
+async fn chooser_counts(
+    conn: &mut SqliteConnection,
+    game_id: &str,
+) -> AppResult<Vec<(String, i64)>> {
+    Ok(sqlx::query_as(
+        "SELECT p.id, COUNT(r.id) FROM players p
+         LEFT JOIN imposter_rounds r ON r.game_id = p.game_id AND r.chooser_id = p.id
+         WHERE p.game_id = ?
+         GROUP BY p.id ORDER BY p.created_at, p.rowid",
+    )
+    .bind(game_id)
+    .fetch_all(conn)
+    .await?)
+}
+
+/// The chooser picks the round's mode, which starts reading.
+pub async fn choose_mode(
+    conn: &mut SqliteConnection,
+    game_id: &str,
+    player_id: &str,
+    mode: Mode,
+    settings: &ImposterSettings,
+    timing: &Timing,
+    now: i64,
+) -> AppResult<(Round, Change)> {
+    let mut round = require_current_round(conn, game_id).await?;
+    if round.phase != Phase::Choosing {
+        return Err(AppError::conflict(format!(
+            "round {} already has a mode",
+            round.round_number
+        )));
+    }
+    games::fetch_player_in_game(conn, game_id, player_id).await?;
+    if round.chooser_id.as_deref() != Some(player_id) {
+        return Err(AppError::conflict("it's not your turn to choose the mode"));
+    }
+    if !settings.modes.contains(&mode) {
+        return Err(AppError::bad_request(
+            "that mode isn't enabled in this game",
+        ));
+    }
+    begin_answering(conn, &mut round, settings, mode, timing, now).await?;
+    Ok((round, Change::ModeChosen))
+}
+
+/// Set the round's mode, pick a prompt in that mode and the imposters, and
+/// start the reading timer.
+async fn begin_answering(
+    conn: &mut SqliteConnection,
+    round: &mut Round,
+    settings: &ImposterSettings,
+    mode: Mode,
+    timing: &Timing,
+    now: i64,
+) -> AppResult<()> {
+    // Prefer prompts this game hasn't seen yet; recycle once all are used.
+    let mut prompt_ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM imposter_prompts
+         WHERE mode = ?
+           AND id NOT IN (SELECT prompt_id FROM imposter_rounds
+                          WHERE game_id = ? AND prompt_id IS NOT NULL)",
+    )
+    .bind(mode)
+    .bind(&round.game_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    if prompt_ids.is_empty() {
+        prompt_ids = sqlx::query_scalar("SELECT id FROM imposter_prompts WHERE mode = ?")
+            .bind(mode)
+            .fetch_all(&mut *conn)
+            .await?;
+    }
+    let player_ids: Vec<String> = games::list_players(conn, &round.game_id)
+        .await?
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    if player_ids.len() < settings.min_players() {
+        return Err(AppError::bad_request("not enough players for this round"));
+    }
+
+    let (prompt_id, imposters) = {
+        let mut rng = rand::rng();
+        let prompt_id = *logic::pick_one(&mut rng, &prompt_ids)
+            .ok_or_else(|| AppError::conflict("no prompts are available for that mode"))?;
+        let imposters =
+            logic::pick_imposters(&mut rng, &player_ids, settings.num_imposters as usize);
+        (prompt_id, imposters)
+    };
+
+    let deadline = now + timing.seconds(settings.read_seconds);
+    sqlx::query(
+        "UPDATE imposter_rounds SET phase = ?, mode = ?, prompt_id = ?, deadline = ?, answer_at = NULL
+         WHERE id = ?",
+    )
+    .bind(Phase::Answering)
+    .bind(mode)
+    .bind(prompt_id)
+    .bind(deadline)
+    .bind(&round.id)
+    .execute(&mut *conn)
+    .await?;
+    round.phase = Phase::Answering;
+    round.mode = Some(mode);
+    round.prompt_id = Some(prompt_id);
+    round.deadline = Some(deadline);
+    round.answer_at = None;
 
     for player_id in &imposters {
         sqlx::query("INSERT INTO imposter_round_imposters (round_id, player_id) VALUES (?, ?)")
@@ -555,13 +784,7 @@ pub async fn start_round(
             .execute(&mut *conn)
             .await?;
     }
-
-    sqlx::query("UPDATE games SET status = 'in_progress' WHERE id = ? AND status = 'lobby'")
-        .bind(&game.id)
-        .execute(&mut *conn)
-        .await?;
-
-    Ok(round)
+    Ok(())
 }
 
 async fn update_round(
@@ -601,7 +824,7 @@ pub async fn mark_ready(
     let mut round = require_current_round(conn, game_id).await?;
     if !is_reading(&round) {
         return Err(AppError::conflict(format!(
-            "round {} is past reading the question",
+            "round {} isn't in the reading step",
             round.round_number
         )));
     }
@@ -778,7 +1001,7 @@ pub async fn reveal(
 }
 
 /// Apply whatever the current round's deadline calls for, if it has passed:
-/// start the countdown, open voting, reveal, or start the next round.
+/// pick a mode at random, start the countdown, open voting, reveal, or start the next round.
 /// Returns the round that changed (a new one after `RoundStarted`).
 pub async fn advance_if_due(
     conn: &mut SqliteConnection,
@@ -797,6 +1020,12 @@ pub async fn advance_if_due(
     let due = round.deadline.is_none_or(|d| d <= now);
     let change = match round.phase {
         _ if !due => return Ok(None),
+        Phase::Choosing => {
+            let mode = *logic::pick_one(&mut rand::rng(), &settings.modes)
+                .ok_or_else(|| AppError::conflict("the game has no modes enabled"))?;
+            begin_answering(conn, &mut round, settings, mode, timing, now).await?;
+            Change::ModeChosen
+        }
         Phase::Answering if round.answer_at.is_none() => {
             start_countdown(conn, &mut round, timing, now).await?;
             Change::CountdownStarted

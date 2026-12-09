@@ -74,13 +74,18 @@ async fn create_game(app: &Router, num_imposters: u32) -> String {
     create_game_with_rounds(app, num_imposters, 5).await
 }
 
+/// A game with only the raise-your-hand mode, so rounds skip choosing.
 async fn create_game_with_rounds(app: &Router, num_imposters: u32, num_rounds: u32) -> String {
-    let (status, game) = post(
+    create_game_with(
         app,
-        "/api/v1/game",
-        json!({ "game_type": "imposter", "num_imposters": num_imposters, "num_rounds": num_rounds }),
+        json!({ "game_type": "imposter", "num_imposters": num_imposters, "num_rounds": num_rounds,
+                "modes": ["raise_hand"] }),
     )
-    .await;
+    .await
+}
+
+async fn create_game_with(app: &Router, body: Value) -> String {
+    let (status, game) = post(app, "/api/v1/game", body).await;
     assert_eq!(status, StatusCode::CREATED, "{game}");
     game["id"].as_str().unwrap().to_string()
 }
@@ -858,7 +863,8 @@ async fn timers_run_the_round() {
         &app,
         "/api/v1/game",
         json!({ "game_type": "imposter", "num_imposters": 1, "num_rounds": 2,
-                "read_seconds": 3, "vote_seconds": 3, "results_seconds": 3 }),
+                "read_seconds": 3, "vote_seconds": 3, "results_seconds": 3,
+                "modes": ["raise_hand"] }),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
@@ -893,4 +899,168 @@ async fn timers_run_the_round() {
     wait_for_phase(&app, &game_id, "revealed").await;
     let (_, game) = get(&app, &format!("/api/v1/game/{game_id}")).await;
     assert_eq!(game["status"], "finished");
+}
+
+async fn choose(app: &Router, game_id: &str, player: &str, mode: &str) -> (StatusCode, Value) {
+    post(
+        app,
+        &format!("{}/current/mode", rounds(game_id)),
+        json!({ "player_id": player, "mode": mode }),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn lists_modes_with_defaults() {
+    let app = test_app().await;
+    let (status, modes) = get(&app, "/api/v1/imposter/modes").await;
+    assert_eq!(status, StatusCode::OK);
+    let ids: Vec<&str> = modes
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["raise_hand", "point", "fingers", "object", "emote"]);
+    assert_eq!(modes[3]["enabled_by_default"], false);
+
+    // A game that names no modes gets the defaults.
+    let game_id = create_game_with(
+        &app,
+        json!({ "game_type": "imposter", "num_imposters": 1, "num_rounds": 3 }),
+    )
+    .await;
+    let (_, game) = get(&app, &format!("/api/v1/game/{game_id}")).await;
+    assert_eq!(
+        game["settings"]["modes"],
+        json!(["raise_hand", "point", "fingers", "emote"])
+    );
+    assert_eq!(game["settings"]["choose_seconds"], 15);
+
+    let (status, body) = post(
+        &app,
+        "/api/v1/game",
+        json!({ "game_type": "imposter", "num_imposters": 1, "num_rounds": 3, "modes": ["juggling"] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+}
+
+#[tokio::test]
+async fn chooser_picks_the_mode() {
+    let app = test_app().await;
+    let game_id = create_game_with(
+        &app,
+        json!({ "game_type": "imposter", "num_imposters": 1, "num_rounds": 8,
+                "modes": ["point", "fingers"] }),
+    )
+    .await;
+    let players = add_players(&app, &game_id, 4).await;
+
+    let mut choosers = Vec::new();
+    for round_number in 1..=8 {
+        let (status, round) = post_empty(&app, &rounds(&game_id)).await;
+        assert_eq!(status, StatusCode::CREATED, "{round}");
+        assert_eq!(round["round_number"], round_number);
+        assert_eq!(round["phase"], "choosing");
+        assert!(round["mode"].is_null());
+        let chooser = round["chooser_id"].as_str().unwrap().to_string();
+        assert!(players.contains(&chooser));
+        // Nobody has a question until the mode is picked.
+        assert!(assignment(&app, &game_id, &chooser).await.is_null());
+
+        let other = players.iter().find(|p| **p != chooser).unwrap();
+        let (status, _) = choose(&app, &game_id, other, "point").await;
+        assert_eq!(status, StatusCode::CONFLICT, "only the chooser picks");
+        let (status, _) = choose(&app, &game_id, &chooser, "emote").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "emote isn't enabled");
+        let (status, _) = ready(&app, &game_id, &chooser).await;
+        assert_eq!(status, StatusCode::CONFLICT, "nothing to read yet");
+
+        let mode = if round_number % 2 == 0 {
+            "point"
+        } else {
+            "fingers"
+        };
+        let (status, view) = choose(&app, &game_id, &chooser, mode).await;
+        assert_eq!(status, StatusCode::OK, "{view}");
+        assert_eq!(view["phase"], "answering");
+        assert_eq!(view["mode"], mode);
+        assert!(!view["assignment"].is_null());
+        let (status, _) = choose(&app, &game_id, &chooser, mode).await;
+        assert_eq!(status, StatusCode::CONFLICT, "the mode is already picked");
+
+        let view = play_current_round(&app, &game_id, &players).await;
+        assert_eq!(view["result"]["mode"], mode);
+        choosers.push(chooser);
+    }
+
+    // Everyone picks once before anyone picks again.
+    for cycle in choosers.chunks(players.len()) {
+        let mut cycle = cycle.to_vec();
+        cycle.sort();
+        let mut expected = players.clone();
+        expected.sort();
+        assert_eq!(cycle, expected);
+    }
+}
+
+/// Ready up, vote and reveal the current round, which is in answering.
+async fn play_current_round(app: &Router, game_id: &str, players: &[String]) -> Value {
+    start_voting(app, game_id, players).await;
+    vote(app, game_id, &players[0], &players[1]).await;
+    let (status, view) = post_empty(app, &format!("{}/current/reveal", rounds(game_id))).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    view
+}
+
+#[tokio::test]
+async fn mode_is_picked_at_random_when_choosing_runs_out() {
+    let app = fast_app().await;
+    let game_id = create_game_with(
+        &app,
+        json!({ "game_type": "imposter", "num_imposters": 1, "num_rounds": 1,
+                "choose_seconds": 3, "read_seconds": 300, "modes": ["object", "emote"] }),
+    )
+    .await;
+    let players = add_players(&app, &game_id, 3).await;
+    let addr = serve(&app).await;
+    let mut tv = connect_tv(addr, &game_id).await;
+    assert_eq!(next_json(&mut tv).await["type"], "snapshot");
+    let url = format!(
+        "ws://{addr}/api/v1/game/{game_id}/ws?player_id={}",
+        players[0]
+    );
+    let (mut phone, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    assert_eq!(next_json(&mut phone).await["type"], "snapshot");
+
+    post_empty(&app, &rounds(&game_id)).await;
+    let started = next_json(&mut tv).await;
+    assert_eq!(started["type"], "round_started");
+    assert_eq!(started["phase"], "choosing");
+    assert!(started["chooser_id"].is_string());
+    expect_phase(&mut tv, 1, "choosing").await;
+    let started = next_json(&mut phone).await;
+    assert_eq!(started["type"], "round_started");
+    assert!(
+        started.get("assignment").is_none(),
+        "no assignment while choosing"
+    );
+
+    let chosen = next_json(&mut tv).await;
+    assert_eq!(chosen["type"], "mode_chosen", "{chosen}");
+    let mode = chosen["mode"].as_str().unwrap().to_string();
+    assert!(mode == "object" || mode == "emote");
+    assert!(chosen.get("assignment").is_none(), "{chosen}");
+    expect_phase(&mut tv, 1, "answering").await;
+
+    let chosen = next_json(&mut phone).await;
+    assert_eq!(chosen["type"], "mode_chosen");
+    assert_eq!(
+        chosen["assignment"],
+        assignment(&app, &game_id, &players[0]).await
+    );
+
+    let view = wait_for_phase(&app, &game_id, "answering").await;
+    assert_eq!(view["mode"], mode.as_str());
 }

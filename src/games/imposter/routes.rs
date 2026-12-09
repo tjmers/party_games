@@ -10,7 +10,7 @@ use axum::{
 use serde::Deserialize;
 use sqlx::SqliteConnection;
 
-use super::{Change, ImposterSettings, Round, RoundView, now_ms, timers};
+use super::{Change, ImposterSettings, Mode, ModeInfo, Round, RoundView, now_ms, timers};
 use crate::{
     db::BEGIN_WRITE,
     error::{AppError, AppResult},
@@ -23,6 +23,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/rounds", post(start_round))
         .route("/rounds/current", get(get_current_round))
+        .route("/rounds/current/mode", post(choose_mode))
         .route("/rounds/current/ready", post(mark_ready))
         .route("/rounds/current/selection", put(select_vote))
         .route("/rounds/current/votes", post(submit_vote))
@@ -39,6 +40,12 @@ pub struct PlayerQuery {
 #[derive(Debug, Deserialize)]
 pub struct ReadyRequest {
     pub player_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChooseModeRequest {
+    pub player_id: String,
+    pub mode: Mode,
 }
 
 #[derive(Debug, Deserialize)]
@@ -78,9 +85,24 @@ pub(crate) fn announce(state: &AppState, round: &Round, view: &RoundView, change
             game_id,
             GameEvent::RoundStarted {
                 round_number,
+                phase: round.phase,
+                chooser_id: round.chooser_id.clone(),
+                mode: round.mode,
                 deadline: round.deadline,
             },
         ),
+        Change::ModeChosen => {
+            if let Some(mode) = round.mode {
+                state.hub.publish(
+                    game_id,
+                    GameEvent::ModeChosen {
+                        round_number,
+                        mode,
+                        deadline: round.deadline,
+                    },
+                );
+            }
+        }
         Change::CountdownStarted => {
             if let (Some(answer_at), Some(voting_at)) = (round.answer_at, round.deadline) {
                 state.hub.publish(
@@ -132,6 +154,38 @@ async fn start_round(
 
     announce(&state, &round, &view, Change::RoundStarted);
     Ok((StatusCode::CREATED, Json(view)))
+}
+
+/// `GET /api/v1/imposter/modes`: every mode, and whether it is enabled by
+/// default in new games.
+pub async fn list_modes(State(state): State<AppState>) -> AppResult<Json<Vec<ModeInfo>>> {
+    let mut conn = state.pool.acquire().await?;
+    Ok(Json(super::list_modes(&mut conn).await?))
+}
+
+async fn choose_mode(
+    State(state): State<AppState>,
+    Path(game_id): Path<String>,
+    Json(body): Json<ChooseModeRequest>,
+) -> AppResult<Json<RoundView>> {
+    let mut tx = state.pool.begin_with(BEGIN_WRITE).await?;
+    let (game, settings) = load_game(&mut tx, &game_id).await?;
+    ensure_active(&game)?;
+    let (round, change) = super::choose_mode(
+        &mut tx,
+        &game_id,
+        &body.player_id,
+        body.mode,
+        &settings,
+        &state.timing,
+        now_ms(),
+    )
+    .await?;
+    let view = super::round_view(&mut tx, &round, Some(&body.player_id)).await?;
+    tx.commit().await?;
+
+    announce(&state, &round, &view, change);
+    Ok(Json(view))
 }
 
 async fn get_current_round(

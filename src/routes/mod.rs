@@ -17,6 +17,7 @@ pub fn router() -> Router<AppState> {
         .route("/game/{game_id}/players", get(player::list_players))
         .route("/game/{game_id}/ws", get(ws::handler))
         .route("/player", post(player::create_player))
+        .route("/imposter/modes", get(imposter::routes::list_modes))
         .nest("/game/{game_id}/imposter", imposter::routes::router())
         // Keep unknown API paths as JSON 404s rather than falling through
         // to the frontend's index.html.

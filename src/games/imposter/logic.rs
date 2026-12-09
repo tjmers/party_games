@@ -38,6 +38,23 @@ pub fn pick_one<'a, R: Rng + ?Sized, T>(rng: &mut R, items: &'a [T]) -> Option<&
     items.choose(rng)
 }
 
+/// Pick who chooses the next round's mode from `(player_id, times_chosen)`
+/// pairs: a random player among those who have chosen the fewest times, so
+/// nobody chooses twice before everyone has chosen once. Returns `None` for
+/// an empty slice.
+pub fn pick_chooser<'a, R: Rng + ?Sized>(
+    rng: &mut R,
+    counts: &'a [(String, i64)],
+) -> Option<&'a String> {
+    let fewest = counts.iter().map(|(_, n)| *n).min()?;
+    let candidates: Vec<&String> = counts
+        .iter()
+        .filter(|(_, n)| *n == fewest)
+        .map(|(id, _)| id)
+        .collect();
+    candidates.choose(rng).copied()
+}
+
 /// Count votes (`(voter_id, target_id)` pairs) and decide whether the group
 /// caught an imposter. A tie for first place counts as not caught.
 pub fn tally_votes(votes: &[(String, String)], imposter_ids: &[String]) -> Outcome {
@@ -99,6 +116,43 @@ mod tests {
             assert_eq!(picked.len(), 2, "imposters must be distinct");
             assert!(picked.iter().all(|p| players.contains(p)));
         }
+    }
+
+    #[test]
+    fn chooser_is_drawn_without_replacement() {
+        let mut rng = rand::rng();
+        for _ in 0..50 {
+            let mut counts: Vec<(String, i64)> = ["a", "b", "c", "d"]
+                .iter()
+                .map(|id| (id.to_string(), 0))
+                .collect();
+            let mut picked = Vec::new();
+            for _ in 0..counts.len() {
+                let chooser = pick_chooser(&mut rng, &counts).unwrap().clone();
+                counts.iter_mut().find(|(id, _)| *id == chooser).unwrap().1 += 1;
+                picked.push(chooser);
+            }
+            picked.sort();
+            assert_eq!(
+                picked,
+                ids(&["a", "b", "c", "d"]),
+                "everyone picks once per cycle"
+            );
+        }
+    }
+
+    #[test]
+    fn chooser_prefers_players_who_have_chosen_least() {
+        let counts = vec![
+            ("a".to_string(), 2),
+            ("b".to_string(), 1),
+            ("c".to_string(), 2),
+        ];
+        let mut rng = rand::rng();
+        for _ in 0..20 {
+            assert_eq!(pick_chooser(&mut rng, &counts).unwrap(), "b");
+        }
+        assert!(pick_chooser(&mut rng, &[]).is_none());
     }
 
     #[test]
