@@ -1,4 +1,11 @@
-import type { GameDetail, GameEvent, RoundView } from "../../api/types";
+import type { GameDetail, GameEvent, OwnVote, RoundView } from "../../api/types";
+
+/**
+ * Socket events, plus `own_vote`: this player's vote from an API response.
+ * Only the vote is taken from responses, since a response can arrive after a
+ * socket event that already moved the round on.
+ */
+export type Action = GameEvent | { type: "own_vote"; round_number: number; own_vote: OwnVote | null };
 
 /** Everything a screen knows about an imposter game, built from socket events. */
 export interface ImposterState {
@@ -16,8 +23,13 @@ export const initialState: ImposterState = {
   error: null,
 };
 
-export function reduce(state: ImposterState, event: GameEvent): ImposterState {
+export function reduce(state: ImposterState, event: Action): ImposterState {
   switch (event.type) {
+    case "own_vote":
+      return withRound(state, event.round_number, (round) =>
+        round.own_vote?.submitted ? round : { ...round, own_vote: event.own_vote },
+      );
+
     case "snapshot":
       return {
         game: event.game,
@@ -38,16 +50,38 @@ export function reduce(state: ImposterState, event: GameEvent): ImposterState {
         round: {
           round_number: event.round_number,
           phase: "answering",
+          deadline: event.deadline,
+          answer_at: null,
+          ready_ids: [],
           votes_cast: 0,
           total_players: state.game?.players.length ?? 0,
           assignment: event.assignment ?? null,
+          own_vote: null,
           result: null,
         },
         voterIds: [],
       };
 
+    case "player_ready":
+      return withRound(state, event.round_number, (round) =>
+        round.ready_ids.includes(event.player_id)
+          ? round
+          : { ...round, ready_ids: [...round.ready_ids, event.player_id], total_players: event.total },
+      );
+
+    case "countdown_started":
+      return withRound(state, event.round_number, (round) => ({
+        ...round,
+        answer_at: event.answer_at,
+        deadline: event.voting_at,
+      }));
+
     case "voting_started":
-      return withRound(state, event.round_number, (round) => ({ ...round, phase: "voting" }));
+      return withRound(state, event.round_number, (round) => ({
+        ...round,
+        phase: "voting",
+        deadline: event.deadline,
+      }));
 
     case "vote_cast": {
       const next = withRound(state, event.round_number, (round) => ({
@@ -63,6 +97,7 @@ export function reduce(state: ImposterState, event: GameEvent): ImposterState {
       return withRound(state, event.result.round_number, (round) => ({
         ...round,
         phase: "revealed",
+        deadline: event.next_round_at,
         result: event.result,
       }));
 
@@ -98,11 +133,6 @@ export function minPlayers(game: GameDetail): number {
 /** "Round 2 of 5". */
 export function roundLabel(game: GameDetail, roundNumber: number): string {
   return `Round ${roundNumber} of ${game.settings.num_rounds}`;
-}
-
-/** Whether `roundNumber` is the game's final round. */
-export function isLastRound(game: GameDetail, roundNumber: number): boolean {
-  return roundNumber >= game.settings.num_rounds;
 }
 
 export function playerName(game: GameDetail | null, id: string): string {

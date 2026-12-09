@@ -1,7 +1,6 @@
 // Per-device memory, so a phone that reloads mid-game picks up where it was.
 
 const playerKey = (gameId: string) => `pg:player:${gameId}`;
-const voteKey = (gameId: string, round: number) => `pg:vote:${gameId}:${round}`;
 
 function get(key: string): string | null {
   try {
@@ -23,8 +22,6 @@ function set(key: string, value: string | null) {
 export const session = {
   playerId: (gameId: string) => get(playerKey(gameId)),
   setPlayerId: (gameId: string, playerId: string | null) => set(playerKey(gameId), playerId),
-  vote: (gameId: string, round: number) => get(voteKey(gameId, round)),
-  setVote: (gameId: string, round: number, targetId: string) => set(voteKey(gameId, round), targetId),
 };
 
 /** Pull a game ID out of a pasted join link, or return the trimmed input. */

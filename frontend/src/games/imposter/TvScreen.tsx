@@ -6,13 +6,15 @@ import { Button, Centered, ConnectionDot, ErrorToast, Loading } from "../../comp
 import { useAction } from "../../hooks/useAction";
 import { useImposterGame } from "../../hooks/useImposterGame";
 import { ResultPanel } from "./Result";
-import { isLastRound, minPlayers, roundLabel } from "./state";
+import { minPlayers, roundLabel } from "./state";
+import { Countdown, TimeLeft, secondsLeft, useNow } from "./Timers";
 
 /** The shared screen. Uses the TV socket, which never carries secrets. */
 export default function TvScreen() {
   const { gameId = "" } = useParams();
-  const { state, connected, fatal } = useImposterGame(socketPaths.tv(gameId), () => checkGame(gameId));
+  const { state, connected, fatal, serverNow } = useImposterGame(socketPaths.tv(gameId), () => checkGame(gameId));
   const { run, pending, error, clearError } = useAction();
+  const now = useNow(serverNow);
   const { game, round, voterIds } = state;
 
   if (fatal)
@@ -46,19 +48,38 @@ export default function TvScreen() {
     );
   } else if (!round) {
     body = <Lobby game={game} onStart={act("start", () => api.startRound(gameId))} starting={pending === "start"} />;
-  } else if (round.phase === "answering") {
+  } else if (round.phase === "answering" && round.answer_at !== null) {
     body = (
       <Centered>
         <p className="label">{roundLabel(game, round.round_number)}</p>
+        <Countdown answerAt={round.answer_at} now={now} />
+      </Centered>
+    );
+  } else if (round.phase === "answering") {
+    body = (
+      <div className="stack center">
+        <p className="label">{roundLabel(game, round.round_number)}</p>
         <h1 className="huge">Check your phone</h1>
         <p className="lead">
-          Read your question, then on the count of three everyone answer with a{" "}
+          Read your question and press ready. Then on the countdown, everyone answers with a{" "}
           <span className="thumbs">👍</span> or <span className="thumbs">👎</span>
         </p>
-        <Button size="lg" onClick={act("voting", () => api.startVoting(gameId))} pending={pending === "voting"}>
-          Everyone's answered: start voting
-        </Button>
-      </Centered>
+        <TimeLeft deadline={round.deadline} now={now} total={game.settings.read_seconds} />
+        <ul className="player-grid">
+          {game.players.map((p) => {
+            const ready = round.ready_ids.includes(p.id);
+            return (
+              <li key={p.id} className={ready ? "voted" : ""}>
+                <span className="check" aria-hidden>{ready ? "✓" : "…"}</span>
+                {p.name}
+              </li>
+            );
+          })}
+        </ul>
+        <p className="muted">
+          {round.ready_ids.length} / {round.total_players} ready
+        </p>
+      </div>
     );
   } else if (round.phase === "voting") {
     body = (
@@ -66,6 +87,7 @@ export default function TvScreen() {
         <p className="label">{roundLabel(game, round.round_number)}</p>
         <h1 className="huge">Who's the imposter?</h1>
         <p className="lead">Vote on your phone</p>
+        <TimeLeft deadline={round.deadline} now={now} total={game.settings.vote_seconds} />
         <ul className="player-grid">
           {game.players.map((p) => {
             const voted = voterIds.includes(p.id);
@@ -90,10 +112,13 @@ export default function TvScreen() {
       <div className="stack center">
         <p className="label">{roundLabel(game, round.round_number)} results</p>
         {round.result && <ResultPanel game={game} result={round.result} />}
-        {!isLastRound(game, round.round_number) && (
-          <Button size="lg" onClick={act("start", () => api.startRound(gameId))} pending={pending === "start"}>
-            Next round
-          </Button>
+        {round.deadline !== null && (
+          <div className="row center">
+            <p className="lead">Next round in {secondsLeft(round.deadline, now)}s</p>
+            <Button variant="secondary" onClick={act("start", () => api.startRound(gameId))} pending={pending === "start"}>
+              Start now
+            </Button>
+          </div>
         )}
       </div>
     );
@@ -104,7 +129,7 @@ export default function TvScreen() {
       <header className="topbar">
         <span className="logo small">Imposter</span>
         <span className="muted small">
-          {game.players.length} players · {game.settings.num_imposters} imposter{game.settings.num_imposters > 1 ? "s" : ""} · {game.settings.num_rounds} round{game.settings.num_rounds > 1 ? "s" : ""}
+          {game.players.length} players · {game.settings.num_imposters} imposter{game.settings.num_imposters > 1 ? "s" : ""} · {game.settings.num_rounds} round{game.settings.num_rounds > 1 ? "s" : ""} · {game.settings.read_seconds}s to read · {game.settings.vote_seconds}s to vote
         </span>
         {!finished && <ConnectionDot connected={connected} />}
       </header>
@@ -149,7 +174,7 @@ function Lobby({ game, onStart, starting }: { game: GameDetail; onStart: () => v
           </ul>
         )}
         <Button size="lg" onClick={onStart} pending={starting} disabled={missing > 0}>
-          {missing > 0 ? `Need ${missing} more player${missing > 1 ? "s" : ""}` : "Start round"}
+          {missing > 0 ? `Need ${missing} more player${missing > 1 ? "s" : ""}` : "Start game"}
         </Button>
       </section>
     </div>

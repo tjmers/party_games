@@ -9,7 +9,7 @@ const game: GameDetail = {
   game_type: "imposter",
   status: "lobby",
   created_at: "",
-  settings: { num_imposters: 1, num_rounds: 3 },
+  settings: { num_imposters: 1, num_rounds: 3, read_seconds: 20, vote_seconds: 30, results_seconds: 15 },
   players: [player("a"), player("b"), player("c")],
 };
 
@@ -48,28 +48,44 @@ describe("imposter reducer", () => {
     const assignment = { player_id: "b", is_imposter: false, prompt: "Can you swim?" };
     let s = run(
       { type: "snapshot", game, round: null },
-      { type: "round_started", round_number: 1, assignment },
+      { type: "round_started", round_number: 1, deadline: 1000, assignment },
     );
     expect(s.game?.status).toBe("in_progress");
-    expect(s.round).toMatchObject({ phase: "answering", total_players: 3, assignment });
+    expect(s.round).toMatchObject({ phase: "answering", total_players: 3, assignment, deadline: 1000, answer_at: null, ready_ids: [] });
 
-    s = reduce(s, { type: "voting_started", round_number: 1 });
-    expect(s.round?.phase).toBe("voting");
+    s = reduce(s, { type: "player_ready", round_number: 1, player_id: "a", ready: 1, total: 3 });
+    s = reduce(s, { type: "player_ready", round_number: 1, player_id: "a", ready: 1, total: 3 });
+    expect(s.round?.ready_ids).toEqual(["a"]);
+
+    s = reduce(s, { type: "countdown_started", round_number: 1, answer_at: 1500, voting_at: 1900 });
+    expect(s.round).toMatchObject({ phase: "answering", answer_at: 1500, deadline: 1900 });
+
+    s = reduce(s, { type: "voting_started", round_number: 1, deadline: 5000 });
+    expect(s.round).toMatchObject({ phase: "voting", deadline: 5000 });
 
     s = reduce(s, { type: "vote_cast", round_number: 1, voter_id: "b", votes: 1, total: 3 });
     s = reduce(s, { type: "vote_cast", round_number: 1, voter_id: "b", votes: 1, total: 3 });
     expect(s.voterIds).toEqual(["b"]);
     expect(s.round?.votes_cast).toBe(1);
 
-    s = reduce(s, { type: "round_revealed", result });
-    expect(s.round).toMatchObject({ phase: "revealed", result });
+    s = reduce(s, { type: "round_revealed", result, next_round_at: 9000 });
+    expect(s.round).toMatchObject({ phase: "revealed", result, deadline: 9000 });
     expect(s.round?.assignment).toBe(assignment);
+  });
+
+  it("keeps a submitted vote over a late selection response", () => {
+    let s = run({ type: "snapshot", game, round: null }, { type: "round_started", round_number: 1, deadline: null });
+    s = reduce(s, { type: "own_vote", round_number: 1, own_vote: { target_id: "a", submitted: false } });
+    expect(s.round?.own_vote).toEqual({ target_id: "a", submitted: false });
+    s = reduce(s, { type: "own_vote", round_number: 1, own_vote: { target_id: "c", submitted: true } });
+    s = reduce(s, { type: "own_vote", round_number: 1, own_vote: { target_id: "a", submitted: false } });
+    expect(s.round?.own_vote).toEqual({ target_id: "c", submitted: true });
   });
 
   it("clears voters when a new round starts", () => {
     const s = run(
       { type: "snapshot", game, round: null, voter_ids: ["a", "b"] },
-      { type: "round_started", round_number: 2 },
+      { type: "round_started", round_number: 2, deadline: null },
     );
     expect(s.voterIds).toEqual([]);
     expect(s.round?.assignment).toBeNull();
@@ -78,9 +94,9 @@ describe("imposter reducer", () => {
   it("ignores events for another round", () => {
     const s1 = run(
       { type: "snapshot", game, round: null },
-      { type: "round_started", round_number: 2 },
+      { type: "round_started", round_number: 2, deadline: null },
     );
-    const s2 = reduce(s1, { type: "voting_started", round_number: 1 });
+    const s2 = reduce(s1, { type: "voting_started", round_number: 1, deadline: null });
     expect(s2).toBe(s1);
   });
 

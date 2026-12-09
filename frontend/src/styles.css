@@ -92,7 +92,7 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .stepper { display: flex; align-items: center; gap: 0.75rem; }
 .stepper > span { flex: 1; font-weight: 600; }
 .stepper .btn { width: 3rem; font-size: 1.4rem; }
-.stepper-value { font-size: 1.6rem; width: 2rem; text-align: center; }
+.stepper-value { font-size: 1.6rem; min-width: 3.5rem; text-align: center; font-variant-numeric: tabular-nums; }
 
 .tag { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.08em; padding: 0.15em 0.5em; border-radius: 999px; background: #0003; margin-left: 0.5rem; font-weight: 700; }
 
@@ -163,3 +163,23 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before { animation: none !important; transition: none !important; }
 }
+
+/* Timers and countdown */
+.spread { justify-content: space-between; }
+.row.center { justify-content: center; }
+.time-left { display: inline-flex; align-items: center; gap: 0.6rem; font-variant-numeric: tabular-nums; }
+.time-left-text { font-weight: 800; font-size: 1.1rem; min-width: 2.6em; text-align: right; }
+.time-left-bar { width: 6rem; height: 0.5rem; background: var(--bg-sunken); border-radius: 999px; overflow: hidden; }
+.time-left-bar span { display: block; height: 100%; background: var(--accent); border-radius: 999px; transition: width 0.1s linear; }
+.time-left-low .time-left-text { color: var(--danger); }
+.time-left-low .time-left-bar span { background: var(--danger); }
+.tv .time-left-text { font-size: 1.6rem; }
+.tv .time-left-bar { width: 14rem; height: 0.7rem; }
+
+.ready-note { text-align: center; font-weight: 700; color: var(--good); padding: 0.9rem; border: 1px solid var(--good); border-radius: var(--radius); }
+
+.countdown { min-height: 60dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem; text-align: center; }
+.countdown-number { font-size: clamp(8rem, 40vw, 18rem); font-weight: 900; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; animation: count 1s ease-out; }
+.countdown-go { font-size: clamp(3.5rem, 14vw, 8rem); font-weight: 900; animation: pop 0.35s ease-out; }
+.countdown-now { font-size: clamp(1.5rem, 5vw, 3rem); font-weight: 800; }
+@keyframes count { from { transform: scale(1.4); opacity: 0.2; } 30% { transform: scale(1); opacity: 1; } }

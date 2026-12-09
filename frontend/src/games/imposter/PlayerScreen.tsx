@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState, type Dispatch } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { ApiError, api, socketPaths } from "../../api/client";
 import type { Assignment, GameDetail, Player, RoundView } from "../../api/types";
@@ -7,17 +7,21 @@ import { useAction } from "../../hooks/useAction";
 import { useImposterGame } from "../../hooks/useImposterGame";
 import { session } from "../../lib/session";
 import { ResultPanel } from "./Result";
-import { isLastRound, minPlayers, roundLabel } from "./state";
+import { type Action, roundLabel } from "./state";
+import { Countdown, TimeLeft, secondsLeft, useNow } from "./Timers";
 
 const UNKNOWN_PLAYER = "unknown-player";
+
+type Run = (name: string, action: () => Promise<unknown>) => Promise<boolean>;
 
 /** A player's phone. Uses the player socket, which carries this player's secret assignment. */
 export default function PlayerScreen() {
   const { gameId = "" } = useParams();
   const playerId = session.playerId(gameId);
   const path = playerId ? socketPaths.player(gameId, playerId) : null;
-  const { state, connected, fatal } = useImposterGame(path, () => checkPlayer(gameId, playerId));
+  const { state, dispatch, connected, fatal, serverNow } = useImposterGame(path, () => checkPlayer(gameId, playerId));
   const { run, pending, error, clearError } = useAction();
+  const now = useNow(serverNow);
   const joinPath = `/join/${encodeURIComponent(gameId)}`;
 
   if (!playerId) return <Navigate to={joinPath} replace />;
@@ -36,14 +40,13 @@ export default function PlayerScreen() {
   const { game, round } = state;
   if (!game) return <Loading />;
   const me = game.players.find((p) => p.id === playerId);
-  const act = (name: string, action: () => Promise<unknown>) => () => run(name, action);
 
   let body;
   if (game.status === "finished") {
     body = (
       <div className="stack">
         <h1 className="center">Game over</h1>
-        {round?.result && <MyOutcome gameId={gameId} round={round} playerId={playerId} />}
+        {round?.result && <MyOutcome round={round} playerId={playerId} />}
         {round?.result && <ResultPanel game={game} result={round.result} compact />}
         <p className="muted center">Thanks for playing!</p>
         <Link className="btn btn-primary btn-lg" to="/">
@@ -52,11 +55,10 @@ export default function PlayerScreen() {
       </div>
     );
   } else if (!round) {
-    const missing = Math.max(0, minPlayers(game) - game.players.length);
     body = (
       <div className="stack">
         <h2>You're in!</h2>
-        <p className="muted">Waiting for everyone to join. Watch the TV.</p>
+        <p className="muted">Waiting for everyone to join. The game starts from the TV.</p>
         <ul className="name-list">
           {game.players.map((p) => (
             <li key={p.id} className={p.id === playerId ? "me" : ""}>
@@ -64,44 +66,59 @@ export default function PlayerScreen() {
             </li>
           ))}
         </ul>
-        <Button size="lg" onClick={act("start", () => api.startRound(gameId))} pending={pending === "start"} disabled={missing > 0}>
-          {missing > 0 ? `Need ${missing} more player${missing > 1 ? "s" : ""}` : "Start round"}
-        </Button>
       </div>
     );
-  } else if (round.phase === "answering") {
+  } else if (round.phase === "answering" && round.answer_at !== null) {
     body = (
       <div className="stack">
         <p className="label">{roundLabel(game, round.round_number)}</p>
+        <Countdown answerAt={round.answer_at} now={now} />
+      </div>
+    );
+  } else if (round.phase === "answering") {
+    const ready = round.ready_ids.includes(playerId);
+    body = (
+      <div className="stack">
+        <div className="row spread">
+          <p className="label">{roundLabel(game, round.round_number)}</p>
+          <TimeLeft deadline={round.deadline} now={now} total={game.settings.read_seconds} />
+        </div>
         {round.assignment ? <SecretCard assignment={round.assignment} /> : <Loading label="Getting your question…" />}
+        {ready ? (
+          <p className="ready-note">
+            You're ready. Waiting for the others ({round.ready_ids.length} / {round.total_players})…
+          </p>
+        ) : (
+          <Button size="lg" onClick={() => run("ready", () => api.markReady(gameId, playerId))} pending={pending === "ready"}>
+            I've read it: I'm ready
+          </Button>
+        )}
         <p className="muted small center">
-          On the count of three, everyone answers with 👍 or 👎.
+          When everyone's ready or time runs out, a countdown starts. On zero, everyone answers with 👍 or 👎.
         </p>
-        <Button variant="secondary" onClick={act("voting", () => api.startVoting(gameId))} pending={pending === "voting"}>
-          Everyone's answered: start voting
-        </Button>
       </div>
     );
   } else if (round.phase === "voting") {
     body = (
       <Voting
+        key={round.round_number}
         gameId={gameId}
         game={game}
         round={round}
         playerId={playerId}
+        now={now}
         run={run}
         pending={pending}
+        dispatch={dispatch}
       />
     );
   } else {
     body = (
       <div className="stack">
-        {round.result && <MyOutcome gameId={gameId} round={round} playerId={playerId} />}
+        {round.result && <MyOutcome round={round} playerId={playerId} />}
         {round.result && <ResultPanel game={game} result={round.result} compact />}
-        {!isLastRound(game, round.round_number) && (
-          <Button size="lg" onClick={act("start", () => api.startRound(gameId))} pending={pending === "start"}>
-            Next round
-          </Button>
+        {round.deadline !== null && (
+          <p className="muted center">Next round in {secondsLeft(round.deadline, now)}s</p>
         )}
       </div>
     );
@@ -157,54 +174,91 @@ function SecretCard({ assignment }: { assignment: Assignment }) {
   );
 }
 
+/**
+ * Tap someone to select them, then submit. A selection is saved on the
+ * server straight away, so it still counts if voting runs out first.
+ */
 function Voting({
   gameId,
   game,
   round,
   playerId,
+  now,
   run,
   pending,
+  dispatch,
 }: {
   gameId: string;
   game: GameDetail;
   round: RoundView;
   playerId: string;
-  run: (name: string, action: () => Promise<unknown>) => Promise<boolean>;
+  now: number;
+  run: Run;
   pending: string | null;
+  dispatch: Dispatch<Action>;
 }) {
-  const [vote, setVote] = useState(() => session.vote(gameId, round.round_number));
-  const cast = (target: Player) =>
-    run(`vote:${target.id}`, async () => {
-      await api.castVote(gameId, playerId, target.id);
-      session.setVote(gameId, round.round_number, target.id);
-      setVote(target.id);
+  const [selected, setSelected] = useState(() => round.own_vote?.target_id ?? null);
+  // Send selections one at a time so the server sees them in tap order.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const submitted = round.own_vote?.submitted ?? false;
+  const choice = submitted ? round.own_vote!.target_id : selected;
+
+  const applyOwnVote = (view: RoundView) =>
+    dispatch({ type: "own_vote", round_number: view.round_number, own_vote: view.own_vote });
+
+  const select = (target: Player) => {
+    setSelected(target.id);
+    const next = queue.current.then(() =>
+      run(`select:${target.id}`, async () => applyOwnVote(await api.selectVote(gameId, playerId, target.id))),
+    );
+    queue.current = next;
+  };
+
+  const submit = () =>
+    selected &&
+    run("submit", async () => {
+      await queue.current;
+      applyOwnVote(await api.submitVote(gameId, playerId, selected));
     });
 
   return (
     <div className="stack">
-      <p className="label">{roundLabel(game, round.round_number)}</p>
+      <div className="row spread">
+        <p className="label">{roundLabel(game, round.round_number)}</p>
+        <TimeLeft deadline={round.deadline} now={now} total={game.settings.vote_seconds} />
+      </div>
       <h2>Who's the imposter?</h2>
-      <p className="muted small">{vote ? "Tap someone else to change your vote." : "Tap a player to vote."}</p>
+      <p className="muted small">
+        {submitted
+          ? "Your vote is in."
+          : "Tap a player, then submit. If time runs out, whoever you've selected gets your vote."}
+      </p>
       <ul className="vote-list">
         {game.players
           .filter((p) => p.id !== playerId)
           .map((p) => (
             <li key={p.id}>
               <Button
-                variant={vote === p.id ? "primary" : "secondary"}
+                variant={choice === p.id ? "primary" : "secondary"}
                 size="lg"
                 className="vote-btn"
-                onClick={() => cast(p)}
-                pending={pending === `vote:${p.id}`}
-                disabled={pending !== null && pending !== `vote:${p.id}`}
-                aria-pressed={vote === p.id}
+                onClick={() => select(p)}
+                disabled={submitted || pending === "submit"}
+                aria-pressed={choice === p.id}
               >
                 {p.name}
-                {vote === p.id && <span className="tag">your vote</span>}
+                {choice === p.id && <span className="tag">{submitted ? "your vote" : "selected"}</span>}
               </Button>
             </li>
           ))}
       </ul>
+      {submitted ? (
+        <p className="ready-note">Vote submitted ✓</p>
+      ) : (
+        <Button size="lg" onClick={submit} pending={pending === "submit"} disabled={!selected}>
+          Submit vote
+        </Button>
+      )}
       <p className="muted small center">
         {round.votes_cast} / {round.total_players} voted
       </p>
@@ -212,10 +266,10 @@ function Voting({
   );
 }
 
-function MyOutcome({ gameId, round, playerId }: { gameId: string; round: RoundView; playerId: string }) {
+function MyOutcome({ round, playerId }: { round: RoundView; playerId: string }) {
   const result = round.result!;
   const wasImposter = result.imposter_ids.includes(playerId);
-  const myVote = result.votes.find((v) => v.voter_id === playerId)?.target_id ?? session.vote(gameId, round.round_number);
+  const myVote = result.votes.find((v) => v.voter_id === playerId)?.target_id;
 
   let text: string;
   if (wasImposter) {

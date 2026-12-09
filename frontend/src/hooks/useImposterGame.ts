@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { wsUrl } from "../api/client";
 import type { GameEvent } from "../api/types";
 import { initialState, reduce } from "../games/imposter/state";
@@ -12,9 +12,16 @@ const MAX_BACKOFF_MS = 10_000;
  * The server closes the socket once the game has finished; then this stops.
  * If a connection closes before sending anything, `check` runs: if it returns
  * a message, the failure is treated as permanent (e.g. unknown game).
+ *
+ * Every message carries the server's clock, so `serverNow()` gives the
+ * server's current time for timers and the synced countdown.
  */
 export function useImposterGame(path: string | null, check: () => Promise<string | null>) {
   const [state, dispatch] = useReducer(reduce, initialState);
+  // Server clock minus ours. Each sample is early by the message's travel
+  // time, which is small on a LAN.
+  const offset = useRef(0);
+  const serverNow = useCallback(() => Date.now() + offset.current, []);
   const [connected, setConnected] = useState(false);
   const [fatal, setFatal] = useState<string | null>(null);
 
@@ -34,6 +41,7 @@ export function useImposterGame(path: string | null, check: () => Promise<string
         gotMessage = true;
         attempt = 0;
         const event = JSON.parse(msg.data) as GameEvent;
+        if (typeof event.server_time === "number") offset.current = event.server_time - Date.now();
         if (event.type === "game_ended") finished = true;
         if (event.type === "snapshot" && event.game.status === "finished") finished = true;
         dispatch(event);
@@ -64,5 +72,5 @@ export function useImposterGame(path: string | null, check: () => Promise<string
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
 
-  return { state, connected, fatal };
+  return { state, dispatch, connected, fatal, serverNow };
 }
