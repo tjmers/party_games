@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use axum::Router;
-use party_games::{AppState, app, db};
+use party_games::{AppState, app, db, games::imposter};
 use tower_http::services::{ServeDir, ServeFile};
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -23,7 +23,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(&bind_addr).await?;
     tracing::info!("listening on {}", listener.local_addr()?);
 
-    let router = with_frontend(app(AppState::new(pool)));
+    let state = AppState::new(pool);
+    imposter::timers::resume(&state).await?;
+    let router = with_frontend(app(state));
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal())
         .await?;

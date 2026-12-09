@@ -4,11 +4,25 @@
 //! Everyone else is shown the same yes/no prompt. Players answer in person
 //! (thumbs up/down), then vote on who they think an imposter is.
 //!
-//! A round moves through `answering` -> `voting` -> `revealed`. The game
-//! runs for `num_rounds` rounds and finishes when the last one is revealed.
+//! A round moves through `answering` -> `voting` -> `revealed`, driven by
+//! timers set when the game is created:
+//!
+//! - `answering`: players read their question and press ready. Once all are
+//!   ready, or `read_seconds` runs out, a countdown starts that ends at
+//!   `answer_at`, when everyone answers at once. Voting opens
+//!   [`Timing::show_ms`] later.
+//! - `voting`: players select someone and submit. Once all have submitted,
+//!   or `vote_seconds` runs out, the round is revealed. Selections that were
+//!   never submitted count as votes.
+//! - `revealed`: the results stay up for `results_seconds`, then the next
+//!   round starts.
+//!
+//! The game runs for `num_rounds` rounds and finishes when the last one is
+//! revealed. [`timers`] fires the deadlines.
 
 pub mod logic;
 pub mod routes;
+pub mod timers;
 
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
@@ -23,11 +37,68 @@ pub const MAX_IMPOSTERS: u32 = 10;
 pub const MAX_ROUNDS: u32 = 50;
 /// The minimum number of non-imposters a round needs.
 pub const MIN_CREWMATES: usize = 2;
+/// Allowed range for each of the timer settings, in seconds.
+pub const MIN_TIMER_SECONDS: u32 = 3;
+pub const MAX_TIMER_SECONDS: u32 = 300;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, sqlx::FromRow)]
 pub struct ImposterSettings {
     pub num_imposters: u32,
     pub num_rounds: u32,
+    /// How long players get to read their question before the countdown.
+    #[serde(default = "default_read_seconds")]
+    pub read_seconds: u32,
+    /// How long voting stays open.
+    #[serde(default = "default_vote_seconds")]
+    pub vote_seconds: u32,
+    /// How long the results stay up before the next round starts.
+    #[serde(default = "default_results_seconds")]
+    pub results_seconds: u32,
+}
+
+fn default_read_seconds() -> u32 {
+    20
+}
+
+fn default_vote_seconds() -> u32 {
+    30
+}
+
+fn default_results_seconds() -> u32 {
+    15
+}
+
+/// Fixed lengths of the parts of a round that aren't settings, plus the
+/// length of a settings "second", so tests can run the timers quickly.
+#[derive(Debug, Clone, Copy)]
+pub struct Timing {
+    /// Milliseconds per second of the timer settings.
+    pub second_ms: i64,
+    /// From the countdown starting to everyone answering.
+    pub countdown_ms: i64,
+    /// From everyone answering to voting opening, to look around the room.
+    pub show_ms: i64,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            second_ms: 1000,
+            countdown_ms: 3000,
+            show_ms: 4000,
+        }
+    }
+}
+
+impl Timing {
+    fn seconds(&self, seconds: u32) -> i64 {
+        i64::from(seconds) * self.second_ms
+    }
+}
+
+/// Milliseconds since the Unix epoch on the server's clock.
+pub fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
 }
 
 impl ImposterSettings {
@@ -41,6 +112,17 @@ impl ImposterSettings {
             return Err(AppError::bad_request(format!(
                 "num_rounds must be between 1 and {MAX_ROUNDS}"
             )));
+        }
+        for (name, value) in [
+            ("read_seconds", self.read_seconds),
+            ("vote_seconds", self.vote_seconds),
+            ("results_seconds", self.results_seconds),
+        ] {
+            if !(MIN_TIMER_SECONDS..=MAX_TIMER_SECONDS).contains(&value) {
+                return Err(AppError::bad_request(format!(
+                    "{name} must be between {MIN_TIMER_SECONDS} and {MAX_TIMER_SECONDS}"
+                )));
+            }
         }
         Ok(())
     }
@@ -72,6 +154,12 @@ pub struct Round {
     pub round_number: i64,
     pub prompt_id: i64,
     pub phase: Phase,
+    /// When the round's current step ends (ms since the epoch): reading,
+    /// the countdown plus showing answers, voting, or the results before the
+    /// next round. `None` once revealed if there is no next round.
+    pub deadline: Option<i64>,
+    /// When the countdown reaches zero, once it has started.
+    pub answer_at: Option<i64>,
 }
 
 /// What one player is told for a round. `prompt` is `None` for imposters.
@@ -88,6 +176,14 @@ pub struct Vote {
     pub target_id: String,
 }
 
+/// A player's own vote in the current round.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct OwnVote {
+    pub target_id: String,
+    /// False while it is only a selection.
+    pub submitted: bool,
+}
+
 /// Everything revealed at the end of a round.
 #[derive(Debug, Clone, Serialize)]
 pub struct RoundResult {
@@ -100,16 +196,32 @@ pub struct RoundResult {
     pub imposters_caught: bool,
 }
 
-/// The state of a round as seen by a client. `assignment` is only present
-/// when a `player_id` was supplied; `result` only once the round is revealed.
+/// The state of a round as seen by a client. `assignment` and `own_vote`
+/// are only present when a `player_id` was supplied; `result` only once the
+/// round is revealed.
 #[derive(Debug, Clone, Serialize)]
 pub struct RoundView {
     pub round_number: i64,
     pub phase: Phase,
+    pub deadline: Option<i64>,
+    pub answer_at: Option<i64>,
+    /// Players who have read their question, in a stable order.
+    pub ready_ids: Vec<String>,
+    /// Submitted votes (selections don't count).
     pub votes_cast: i64,
     pub total_players: i64,
     pub assignment: Option<Assignment>,
+    pub own_vote: Option<OwnVote>,
     pub result: Option<RoundResult>,
+}
+
+/// What a transition did to a round, so callers know what to announce.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    RoundStarted,
+    CountdownStarted,
+    VotingStarted,
+    Revealed { game_finished: bool },
 }
 
 // ---------------------------------------------------------------------------
@@ -122,12 +234,19 @@ pub async fn insert_settings(
     settings: &ImposterSettings,
 ) -> AppResult<()> {
     settings.validate()?;
-    sqlx::query("INSERT INTO imposter_games (game_id, num_imposters, num_rounds) VALUES (?, ?, ?)")
-        .bind(game_id)
-        .bind(settings.num_imposters)
-        .bind(settings.num_rounds)
-        .execute(conn)
-        .await?;
+    sqlx::query(
+        "INSERT INTO imposter_games
+             (game_id, num_imposters, num_rounds, read_seconds, vote_seconds, results_seconds)
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(game_id)
+    .bind(settings.num_imposters)
+    .bind(settings.num_rounds)
+    .bind(settings.read_seconds)
+    .bind(settings.vote_seconds)
+    .bind(settings.results_seconds)
+    .execute(conn)
+    .await?;
     Ok(())
 }
 
@@ -136,7 +255,8 @@ pub async fn fetch_settings(
     game_id: &str,
 ) -> AppResult<ImposterSettings> {
     sqlx::query_as::<_, ImposterSettings>(
-        "SELECT num_imposters, num_rounds FROM imposter_games WHERE game_id = ?",
+        "SELECT num_imposters, num_rounds, read_seconds, vote_seconds, results_seconds
+         FROM imposter_games WHERE game_id = ?",
     )
     .bind(game_id)
     .fetch_optional(conn)
@@ -151,8 +271,8 @@ pub async fn fetch_settings(
 /// The latest round of a game, whatever its phase.
 pub async fn current_round(conn: &mut SqliteConnection, game_id: &str) -> AppResult<Option<Round>> {
     Ok(sqlx::query_as::<_, Round>(
-        "SELECT id, game_id, round_number, prompt_id, phase FROM imposter_rounds
-         WHERE game_id = ? ORDER BY round_number DESC LIMIT 1",
+        "SELECT id, game_id, round_number, prompt_id, phase, deadline, answer_at
+         FROM imposter_rounds WHERE game_id = ? ORDER BY round_number DESC LIMIT 1",
     )
     .bind(game_id)
     .fetch_optional(conn)
@@ -171,8 +291,8 @@ pub async fn round_by_number(
     round_number: i64,
 ) -> AppResult<Round> {
     sqlx::query_as::<_, Round>(
-        "SELECT id, game_id, round_number, prompt_id, phase FROM imposter_rounds
-         WHERE game_id = ? AND round_number = ?",
+        "SELECT id, game_id, round_number, prompt_id, phase, deadline, answer_at
+         FROM imposter_rounds WHERE game_id = ? AND round_number = ?",
     )
     .bind(game_id)
     .bind(round_number)
@@ -181,9 +301,10 @@ pub async fn round_by_number(
     .ok_or_else(|| AppError::not_found(format!("round {round_number} not found")))
 }
 
+/// Submitted votes this round.
 async fn count_votes(conn: &mut SqliteConnection, round_id: &str) -> AppResult<i64> {
     Ok(
-        sqlx::query_scalar("SELECT COUNT(*) FROM imposter_votes WHERE round_id = ?")
+        sqlx::query_scalar("SELECT COUNT(*) FROM imposter_votes WHERE round_id = ? AND submitted")
             .bind(round_id)
             .fetch_one(conn)
             .await?,
@@ -208,13 +329,38 @@ async fn imposter_ids(conn: &mut SqliteConnection, round_id: &str) -> AppResult<
     .await?)
 }
 
-/// Players who have voted this round, in a stable order. Not whom they voted for.
+/// Players who have submitted a vote this round, in a stable order. Not
+/// whom they voted for.
 pub async fn voter_ids(conn: &mut SqliteConnection, round_id: &str) -> AppResult<Vec<String>> {
     Ok(sqlx::query_scalar(
-        "SELECT voter_id FROM imposter_votes WHERE round_id = ? ORDER BY voter_id",
+        "SELECT voter_id FROM imposter_votes WHERE round_id = ? AND submitted ORDER BY voter_id",
     )
     .bind(round_id)
     .fetch_all(conn)
+    .await?)
+}
+
+/// Players who have read their question this round, in a stable order.
+pub async fn ready_ids(conn: &mut SqliteConnection, round_id: &str) -> AppResult<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT player_id FROM imposter_ready WHERE round_id = ? ORDER BY player_id",
+    )
+    .bind(round_id)
+    .fetch_all(conn)
+    .await?)
+}
+
+async fn own_vote(
+    conn: &mut SqliteConnection,
+    round_id: &str,
+    voter_id: &str,
+) -> AppResult<Option<OwnVote>> {
+    Ok(sqlx::query_as::<_, OwnVote>(
+        "SELECT target_id, submitted FROM imposter_votes WHERE round_id = ? AND voter_id = ?",
+    )
+    .bind(round_id)
+    .bind(voter_id)
+    .fetch_optional(conn)
     .await?)
 }
 
@@ -285,9 +431,12 @@ pub async fn round_view(
     round: &Round,
     player_id: Option<&str>,
 ) -> AppResult<RoundView> {
-    let assignment = match player_id {
-        Some(pid) => Some(assignment(conn, round, pid).await?),
-        None => None,
+    let (assignment, own_vote) = match player_id {
+        Some(pid) => (
+            Some(assignment(conn, round, pid).await?),
+            own_vote(conn, &round.id, pid).await?,
+        ),
+        None => (None, None),
     };
     let result = match round.phase {
         Phase::Revealed => Some(round_result(conn, round).await?),
@@ -296,22 +445,30 @@ pub async fn round_view(
     Ok(RoundView {
         round_number: round.round_number,
         phase: round.phase,
+        deadline: round.deadline,
+        answer_at: round.answer_at,
+        ready_ids: ready_ids(conn, &round.id).await?,
         votes_cast: count_votes(conn, &round.id).await?,
         total_players: count_players(conn, &round.game_id).await?,
         assignment,
+        own_vote,
         result,
     })
 }
 
 // ---------------------------------------------------------------------------
-// Round transitions. Callers run these inside a write transaction.
+// Round transitions. Callers run these inside a write transaction, passing
+// the current time from [`now_ms`].
 // ---------------------------------------------------------------------------
 
-/// Start the next round: pick a prompt and the imposters.
+/// Start the next round: pick a prompt and the imposters, and start the
+/// reading timer.
 pub async fn start_round(
     conn: &mut SqliteConnection,
     game: &Game,
     settings: &ImposterSettings,
+    timing: &Timing,
+    now: i64,
 ) -> AppResult<Round> {
     let previous = current_round(conn, &game.id).await?;
     if let Some(round) = &previous
@@ -374,16 +531,19 @@ pub async fn start_round(
         round_number: previous.map_or(1, |r| r.round_number + 1),
         prompt_id,
         phase: Phase::Answering,
+        deadline: Some(now + timing.seconds(settings.read_seconds)),
+        answer_at: None,
     };
     sqlx::query(
-        "INSERT INTO imposter_rounds (id, game_id, round_number, prompt_id, phase)
-         VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO imposter_rounds (id, game_id, round_number, prompt_id, phase, deadline)
+         VALUES (?, ?, ?, ?, ?, ?)",
     )
     .bind(&round.id)
     .bind(&round.game_id)
     .bind(round.round_number)
     .bind(round.prompt_id)
     .bind(round.phase)
+    .bind(round.deadline)
     .execute(&mut *conn)
     .await?;
 
@@ -403,38 +563,104 @@ pub async fn start_round(
     Ok(round)
 }
 
-async fn set_phase(conn: &mut SqliteConnection, round: &mut Round, phase: Phase) -> AppResult<()> {
-    sqlx::query("UPDATE imposter_rounds SET phase = ? WHERE id = ?")
+async fn update_round(
+    conn: &mut SqliteConnection,
+    round: &mut Round,
+    phase: Phase,
+    deadline: Option<i64>,
+    answer_at: Option<i64>,
+) -> AppResult<()> {
+    sqlx::query("UPDATE imposter_rounds SET phase = ?, deadline = ?, answer_at = ? WHERE id = ?")
         .bind(phase)
+        .bind(deadline)
+        .bind(answer_at)
         .bind(&round.id)
         .execute(conn)
         .await?;
     round.phase = phase;
+    round.deadline = deadline;
+    round.answer_at = answer_at;
     Ok(())
 }
 
-/// Close in-person answering and open voting on the current round.
-pub async fn start_voting(conn: &mut SqliteConnection, game_id: &str) -> AppResult<Round> {
+/// Whether the round is still in the reading part of the answering phase.
+fn is_reading(round: &Round) -> bool {
+    round.phase == Phase::Answering && round.answer_at.is_none()
+}
+
+/// Mark a player as having read their question. Starts the countdown once
+/// every player is ready. Being ready twice is fine.
+pub async fn mark_ready(
+    conn: &mut SqliteConnection,
+    game_id: &str,
+    player_id: &str,
+    timing: &Timing,
+    now: i64,
+) -> AppResult<(Round, Option<Change>)> {
     let mut round = require_current_round(conn, game_id).await?;
-    if round.phase != Phase::Answering {
+    if !is_reading(&round) {
         return Err(AppError::conflict(format!(
-            "round {} is not in the answering phase",
+            "round {} is past reading the question",
             round.round_number
         )));
     }
-    set_phase(conn, &mut round, Phase::Voting).await?;
-    Ok(round)
+    games::fetch_player_in_game(conn, game_id, player_id).await?;
+
+    sqlx::query("INSERT OR IGNORE INTO imposter_ready (round_id, player_id) VALUES (?, ?)")
+        .bind(&round.id)
+        .bind(player_id)
+        .execute(&mut *conn)
+        .await?;
+
+    let ready = ready_ids(conn, &round.id).await?.len() as i64;
+    if ready >= count_players(conn, game_id).await? {
+        start_countdown(conn, &mut round, timing, now).await?;
+        return Ok((round, Some(Change::CountdownStarted)));
+    }
+    Ok((round, None))
 }
 
-/// Record (or change) a vote on the current round. Reveals the round
-/// automatically once every player has voted.
-pub async fn cast_vote(
+/// End reading: everyone answers at `answer_at`, and voting opens after
+/// they've had a moment to look around.
+async fn start_countdown(
+    conn: &mut SqliteConnection,
+    round: &mut Round,
+    timing: &Timing,
+    now: i64,
+) -> AppResult<()> {
+    let answer_at = now + timing.countdown_ms;
+    let deadline = answer_at + timing.show_ms;
+    update_round(
+        conn,
+        round,
+        Phase::Answering,
+        Some(deadline),
+        Some(answer_at),
+    )
+    .await
+}
+
+async fn start_voting(
+    conn: &mut SqliteConnection,
+    round: &mut Round,
+    settings: &ImposterSettings,
+    timing: &Timing,
+    now: i64,
+) -> AppResult<()> {
+    let deadline = now + timing.seconds(settings.vote_seconds);
+    let answer_at = round.answer_at;
+    update_round(conn, round, Phase::Voting, Some(deadline), answer_at).await
+}
+
+/// Load the current round for a vote, checking it is open and that both
+/// players are in the game and haven't already submitted.
+async fn open_ballot(
     conn: &mut SqliteConnection,
     game_id: &str,
     voter_id: &str,
     target_id: &str,
 ) -> AppResult<Round> {
-    let mut round = require_current_round(conn, game_id).await?;
+    let round = require_current_round(conn, game_id).await?;
     if round.phase != Phase::Voting {
         return Err(AppError::conflict(
             "votes can only be cast during the voting phase",
@@ -445,25 +671,100 @@ pub async fn cast_vote(
     if voter_id == target_id {
         return Err(AppError::bad_request("players cannot vote for themselves"));
     }
-
-    sqlx::query(
-        "INSERT INTO imposter_votes (round_id, voter_id, target_id) VALUES (?, ?, ?)
-         ON CONFLICT (round_id, voter_id) DO UPDATE SET target_id = excluded.target_id",
-    )
-    .bind(&round.id)
-    .bind(voter_id)
-    .bind(target_id)
-    .execute(&mut *conn)
-    .await?;
-
-    if count_votes(conn, &round.id).await? >= count_players(conn, game_id).await? {
-        set_phase(conn, &mut round, Phase::Revealed).await?;
+    if own_vote(conn, &round.id, voter_id)
+        .await?
+        .is_some_and(|v| v.submitted)
+    {
+        return Err(AppError::conflict("you have already submitted your vote"));
     }
     Ok(round)
 }
 
+async fn upsert_vote(
+    conn: &mut SqliteConnection,
+    round_id: &str,
+    voter_id: &str,
+    target_id: &str,
+    submitted: bool,
+) -> AppResult<()> {
+    sqlx::query(
+        "INSERT INTO imposter_votes (round_id, voter_id, target_id, submitted) VALUES (?, ?, ?, ?)
+         ON CONFLICT (round_id, voter_id)
+         DO UPDATE SET target_id = excluded.target_id, submitted = excluded.submitted",
+    )
+    .bind(round_id)
+    .bind(voter_id)
+    .bind(target_id)
+    .bind(submitted)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Select (or change) whom a player will vote for, without submitting.
+/// The selection is submitted for them if voting ends first.
+pub async fn select_vote(
+    conn: &mut SqliteConnection,
+    game_id: &str,
+    voter_id: &str,
+    target_id: &str,
+) -> AppResult<Round> {
+    let round = open_ballot(conn, game_id, voter_id, target_id).await?;
+    upsert_vote(conn, &round.id, voter_id, target_id, false).await?;
+    Ok(round)
+}
+
+/// Submit a vote, which can't be changed afterwards. Reveals the round
+/// once every player has submitted.
+pub async fn submit_vote(
+    conn: &mut SqliteConnection,
+    game_id: &str,
+    voter_id: &str,
+    target_id: &str,
+    settings: &ImposterSettings,
+    timing: &Timing,
+    now: i64,
+) -> AppResult<(Round, Option<Change>)> {
+    let mut round = open_ballot(conn, game_id, voter_id, target_id).await?;
+    upsert_vote(conn, &round.id, voter_id, target_id, true).await?;
+
+    if count_votes(conn, &round.id).await? >= count_players(conn, game_id).await? {
+        let change = reveal_round(conn, &mut round, settings, timing, now).await?;
+        return Ok((round, Some(change)));
+    }
+    Ok((round, None))
+}
+
+/// Reveal the round, submitting any selections that weren't. Finishes the
+/// game after the last round; otherwise the next round starts once the
+/// results have been up for `results_seconds`.
+async fn reveal_round(
+    conn: &mut SqliteConnection,
+    round: &mut Round,
+    settings: &ImposterSettings,
+    timing: &Timing,
+    now: i64,
+) -> AppResult<Change> {
+    sqlx::query("UPDATE imposter_votes SET submitted = 1 WHERE round_id = ?")
+        .bind(&round.id)
+        .execute(&mut *conn)
+        .await?;
+    let last = settings.is_last_round(round);
+    let next_round_at = (!last).then(|| now + timing.seconds(settings.results_seconds));
+    let answer_at = round.answer_at;
+    update_round(conn, round, Phase::Revealed, next_round_at, answer_at).await?;
+    let game_finished = last && games::finish(conn, &round.game_id).await?;
+    Ok(Change::Revealed { game_finished })
+}
+
 /// End voting early and reveal the current round.
-pub async fn reveal(conn: &mut SqliteConnection, game_id: &str) -> AppResult<Round> {
+pub async fn reveal(
+    conn: &mut SqliteConnection,
+    game_id: &str,
+    settings: &ImposterSettings,
+    timing: &Timing,
+    now: i64,
+) -> AppResult<(Round, Change)> {
     let mut round = require_current_round(conn, game_id).await?;
     if round.phase != Phase::Voting {
         return Err(AppError::conflict(format!(
@@ -471,6 +772,46 @@ pub async fn reveal(conn: &mut SqliteConnection, game_id: &str) -> AppResult<Rou
             round.round_number
         )));
     }
-    set_phase(conn, &mut round, Phase::Revealed).await?;
-    Ok(round)
+    let change = reveal_round(conn, &mut round, settings, timing, now).await?;
+    Ok((round, change))
+}
+
+/// Apply whatever the current round's deadline calls for, if it has passed:
+/// start the countdown, open voting, reveal, or start the next round.
+/// Returns the round that changed (a new one after `RoundStarted`).
+pub async fn advance_if_due(
+    conn: &mut SqliteConnection,
+    game: &Game,
+    settings: &ImposterSettings,
+    timing: &Timing,
+    now: i64,
+) -> AppResult<Option<(Round, Change)>> {
+    if game.status == games::GameStatus::Finished {
+        return Ok(None);
+    }
+    let Some(mut round) = current_round(conn, &game.id).await? else {
+        return Ok(None);
+    };
+    // Rounds from before timers existed have no deadline; let them move on.
+    let due = round.deadline.is_none_or(|d| d <= now);
+    let change = match round.phase {
+        _ if !due => return Ok(None),
+        Phase::Answering if round.answer_at.is_none() => {
+            start_countdown(conn, &mut round, timing, now).await?;
+            Change::CountdownStarted
+        }
+        Phase::Answering => {
+            start_voting(conn, &mut round, settings, timing, now).await?;
+            Change::VotingStarted
+        }
+        Phase::Voting => reveal_round(conn, &mut round, settings, timing, now).await?,
+        Phase::Revealed if round.deadline.is_none() || settings.is_last_round(&round) => {
+            return Ok(None);
+        }
+        Phase::Revealed => {
+            let next = start_round(conn, game, settings, timing, now).await?;
+            return Ok(Some((next, Change::RoundStarted)));
+        }
+    };
+    Ok(Some((round, change)))
 }

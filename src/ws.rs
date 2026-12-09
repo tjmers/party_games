@@ -7,6 +7,9 @@
 //! - `GET /api/v1/game/{game_id}/imposter/tv`: a shared screen. Never gets
 //!   secrets. Its snapshot lists who has voted, and every phase change is
 //!   followed by a `phase_changed` message.
+//!
+//! Every message carries `server_time` (ms since the Unix epoch) so clients
+//! can line their clocks up with the server's for synced countdowns.
 
 use axum::{
     extract::{
@@ -130,6 +133,10 @@ async fn run(mut socket: WebSocket, state: AppState, game_id: String, viewer: Vi
 }
 
 async fn send_json(socket: &mut WebSocket, value: &Value) -> Result<(), ()> {
+    let mut value = value.clone();
+    if let Some(object) = value.as_object_mut() {
+        object.insert("server_time".into(), json!(imposter::now_ms()));
+    }
     socket
         .send(Message::Text(value.to_string().into()))
         .await
@@ -193,21 +200,18 @@ async fn personalize(
     viewer: &Viewer,
     event: &GameEvent,
 ) -> Vec<Value> {
-    if let (GameEvent::RoundStarted { round_number }, Some(player_id)) = (event, viewer.player_id())
+    let mut message = serde_json::to_value(event).expect("game events always serialize");
+    if let (GameEvent::RoundStarted { round_number, .. }, Some(player_id)) =
+        (event, viewer.player_id())
     {
         match round_assignment(state, game_id, *round_number, player_id).await {
-            Ok(assignment) => {
-                return vec![json!({
-                    "type": "round_started",
-                    "round_number": round_number,
-                    "assignment": assignment,
-                })];
-            }
+            Ok(assignment) => message["assignment"] = json!(assignment),
             Err(e) => tracing::error!(game_id, player_id, error = %e, "failed to load assignment"),
         }
+        return vec![message];
     }
 
-    let mut messages = vec![serde_json::to_value(event).expect("game events always serialize")];
+    let mut messages = vec![message];
     if let Viewer::Tv = viewer
         && let Some((round_number, phase)) = phase_change(event)
     {
@@ -223,9 +227,9 @@ async fn personalize(
 /// The phase a round is in right after `event`, for events that change it.
 fn phase_change(event: &GameEvent) -> Option<(i64, Phase)> {
     match event {
-        GameEvent::RoundStarted { round_number } => Some((*round_number, Phase::Answering)),
-        GameEvent::VotingStarted { round_number } => Some((*round_number, Phase::Voting)),
-        GameEvent::RoundRevealed { result } => Some((result.round_number, Phase::Revealed)),
+        GameEvent::RoundStarted { round_number, .. } => Some((*round_number, Phase::Answering)),
+        GameEvent::VotingStarted { round_number, .. } => Some((*round_number, Phase::Voting)),
+        GameEvent::RoundRevealed { result, .. } => Some((result.round_number, Phase::Revealed)),
         _ => None,
     }
 }

@@ -14,6 +14,10 @@ const CHANNEL_CAPACITY: usize = 64;
 ///
 /// These never carry secret information (who the imposters are, or the
 /// prompt). Sockets personalize `RoundStarted` for their own player.
+///
+/// Times are milliseconds since the Unix epoch on the server's clock. Every
+/// socket message also carries `server_time` so clients can correct for
+/// their own clock.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum GameEvent {
@@ -22,10 +26,28 @@ pub enum GameEvent {
     },
     RoundStarted {
         round_number: i64,
+        /// When reading time runs out.
+        deadline: Option<i64>,
+    },
+    PlayerReady {
+        round_number: i64,
+        player_id: String,
+        ready: i64,
+        total: i64,
+    },
+    /// Everyone answers with a thumbs up or down at `answer_at`. Voting
+    /// opens at `voting_at`.
+    CountdownStarted {
+        round_number: i64,
+        answer_at: i64,
+        voting_at: i64,
     },
     VotingStarted {
         round_number: i64,
+        /// When voting closes.
+        deadline: Option<i64>,
     },
+    /// A vote was submitted (selections aren't announced).
     VoteCast {
         round_number: i64,
         /// Who voted (never whom they voted for).
@@ -35,6 +57,8 @@ pub enum GameEvent {
     },
     RoundRevealed {
         result: RoundResult,
+        /// When the next round starts; `None` after the last round.
+        next_round_at: Option<i64>,
     },
     GameEnded,
 }

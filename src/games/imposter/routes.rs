@@ -5,12 +5,12 @@ use axum::{
     Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use serde::Deserialize;
 use sqlx::SqliteConnection;
 
-use super::{ImposterSettings, Phase, Round, RoundView};
+use super::{Change, ImposterSettings, Round, RoundView, now_ms, timers};
 use crate::{
     db::BEGIN_WRITE,
     error::{AppError, AppResult},
@@ -23,8 +23,9 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/rounds", post(start_round))
         .route("/rounds/current", get(get_current_round))
-        .route("/rounds/current/voting", post(start_voting))
-        .route("/rounds/current/votes", post(cast_vote))
+        .route("/rounds/current/ready", post(mark_ready))
+        .route("/rounds/current/selection", put(select_vote))
+        .route("/rounds/current/votes", post(submit_vote))
         .route("/rounds/current/reveal", post(reveal))
         .route("/rounds/{round_number}", get(get_round))
         .route("/tv", get(crate::ws::tv_handler))
@@ -33,6 +34,11 @@ pub fn router() -> Router<AppState> {
 #[derive(Debug, Deserialize)]
 pub struct PlayerQuery {
     pub player_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReadyRequest {
+    pub player_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -62,34 +68,55 @@ fn ensure_active(game: &Game) -> AppResult<()> {
     Ok(())
 }
 
-/// If `round` has just been revealed and it was the last one, finish the
-/// game. Returns whether the game finished. Run inside the write transaction.
-async fn finish_if_last_round(
-    conn: &mut SqliteConnection,
-    settings: &ImposterSettings,
-    round: &Round,
-) -> AppResult<bool> {
-    if round.phase == Phase::Revealed && settings.is_last_round(round) {
-        return games::finish(conn, &round.game_id).await;
-    }
-    Ok(false)
-}
-
-/// Publish the events that follow a round reaching the revealed phase, and
-/// end the game (closing its sockets) if that was the final round.
-fn publish_reveal(state: &AppState, game_id: &str, view: &RoundView, game_finished: bool) {
-    if let Some(result) = &view.result {
-        state.hub.publish(
+/// Publish what a transition did, end the game (closing its sockets) if it
+/// finished, and arm the timer for the round's new deadline.
+pub(crate) fn announce(state: &AppState, round: &Round, view: &RoundView, change: Change) {
+    let game_id = &round.game_id;
+    let round_number = round.round_number;
+    match change {
+        Change::RoundStarted => state.hub.publish(
             game_id,
-            GameEvent::RoundRevealed {
-                result: result.clone(),
+            GameEvent::RoundStarted {
+                round_number,
+                deadline: round.deadline,
             },
-        );
+        ),
+        Change::CountdownStarted => {
+            if let (Some(answer_at), Some(voting_at)) = (round.answer_at, round.deadline) {
+                state.hub.publish(
+                    game_id,
+                    GameEvent::CountdownStarted {
+                        round_number,
+                        answer_at,
+                        voting_at,
+                    },
+                );
+            }
+        }
+        Change::VotingStarted => state.hub.publish(
+            game_id,
+            GameEvent::VotingStarted {
+                round_number,
+                deadline: round.deadline,
+            },
+        ),
+        Change::Revealed { game_finished } => {
+            if let Some(result) = &view.result {
+                state.hub.publish(
+                    game_id,
+                    GameEvent::RoundRevealed {
+                        result: result.clone(),
+                        next_round_at: round.deadline,
+                    },
+                );
+            }
+            if game_finished {
+                state.hub.publish(game_id, GameEvent::GameEnded);
+                state.hub.close(game_id);
+            }
+        }
     }
-    if game_finished {
-        state.hub.publish(game_id, GameEvent::GameEnded);
-        state.hub.close(game_id);
-    }
+    timers::schedule(state, round);
 }
 
 async fn start_round(
@@ -99,16 +126,11 @@ async fn start_round(
     let mut tx = state.pool.begin_with(BEGIN_WRITE).await?;
     let (game, settings) = load_game(&mut tx, &game_id).await?;
     ensure_active(&game)?;
-    let round = super::start_round(&mut tx, &game, &settings).await?;
+    let round = super::start_round(&mut tx, &game, &settings, &state.timing, now_ms()).await?;
     let view = super::round_view(&mut tx, &round, None).await?;
     tx.commit().await?;
 
-    state.hub.publish(
-        &game_id,
-        GameEvent::RoundStarted {
-            round_number: view.round_number,
-        },
-    );
+    announce(&state, &round, &view, Change::RoundStarted);
     Ok((StatusCode::CREATED, Json(view)))
 }
 
@@ -138,27 +160,49 @@ async fn get_round(
     ))
 }
 
-async fn start_voting(
+async fn mark_ready(
     State(state): State<AppState>,
     Path(game_id): Path<String>,
+    Json(body): Json<ReadyRequest>,
 ) -> AppResult<Json<RoundView>> {
     let mut tx = state.pool.begin_with(BEGIN_WRITE).await?;
     let (game, _) = load_game(&mut tx, &game_id).await?;
     ensure_active(&game)?;
-    let round = super::start_voting(&mut tx, &game_id).await?;
+    let (round, change) =
+        super::mark_ready(&mut tx, &game_id, &body.player_id, &state.timing, now_ms()).await?;
     let view = super::round_view(&mut tx, &round, None).await?;
     tx.commit().await?;
 
     state.hub.publish(
         &game_id,
-        GameEvent::VotingStarted {
+        GameEvent::PlayerReady {
             round_number: view.round_number,
+            player_id: body.player_id,
+            ready: view.ready_ids.len() as i64,
+            total: view.total_players,
         },
     );
+    if let Some(change) = change {
+        announce(&state, &round, &view, change);
+    }
     Ok(Json(view))
 }
 
-async fn cast_vote(
+async fn select_vote(
+    State(state): State<AppState>,
+    Path(game_id): Path<String>,
+    Json(body): Json<VoteRequest>,
+) -> AppResult<Json<RoundView>> {
+    let mut tx = state.pool.begin_with(BEGIN_WRITE).await?;
+    let (game, _) = load_game(&mut tx, &game_id).await?;
+    ensure_active(&game)?;
+    let round = super::select_vote(&mut tx, &game_id, &body.voter_id, &body.target_id).await?;
+    let view = super::round_view(&mut tx, &round, Some(&body.voter_id)).await?;
+    tx.commit().await?;
+    Ok(Json(view))
+}
+
+async fn submit_vote(
     State(state): State<AppState>,
     Path(game_id): Path<String>,
     Json(body): Json<VoteRequest>,
@@ -166,9 +210,17 @@ async fn cast_vote(
     let mut tx = state.pool.begin_with(BEGIN_WRITE).await?;
     let (game, settings) = load_game(&mut tx, &game_id).await?;
     ensure_active(&game)?;
-    let round = super::cast_vote(&mut tx, &game_id, &body.voter_id, &body.target_id).await?;
-    let view = super::round_view(&mut tx, &round, None).await?;
-    let game_finished = finish_if_last_round(&mut tx, &settings, &round).await?;
+    let (round, change) = super::submit_vote(
+        &mut tx,
+        &game_id,
+        &body.voter_id,
+        &body.target_id,
+        &settings,
+        &state.timing,
+        now_ms(),
+    )
+    .await?;
+    let view = super::round_view(&mut tx, &round, Some(&body.voter_id)).await?;
     tx.commit().await?;
 
     state.hub.publish(
@@ -180,8 +232,8 @@ async fn cast_vote(
             total: view.total_players,
         },
     );
-    if view.phase == Phase::Revealed {
-        publish_reveal(&state, &game_id, &view, game_finished);
+    if let Some(change) = change {
+        announce(&state, &round, &view, change);
     }
     Ok(Json(view))
 }
@@ -193,11 +245,11 @@ async fn reveal(
     let mut tx = state.pool.begin_with(BEGIN_WRITE).await?;
     let (game, settings) = load_game(&mut tx, &game_id).await?;
     ensure_active(&game)?;
-    let round = super::reveal(&mut tx, &game_id).await?;
+    let (round, change) =
+        super::reveal(&mut tx, &game_id, &settings, &state.timing, now_ms()).await?;
     let view = super::round_view(&mut tx, &round, None).await?;
-    let game_finished = finish_if_last_round(&mut tx, &settings, &round).await?;
     tx.commit().await?;
 
-    publish_reveal(&state, &game_id, &view, game_finished);
+    announce(&state, &round, &view, change);
     Ok(Json(view))
 }

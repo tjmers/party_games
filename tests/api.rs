@@ -7,13 +7,34 @@ use axum::{
 };
 use futures_util::StreamExt;
 use http_body_util::BodyExt;
-use party_games::{AppState, app, db};
+use party_games::{AppState, app, db, games::imposter::Timing};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+/// The settings timers (seconds) never run out during a test, but the
+/// countdown is short, so voting opens soon after everyone is ready.
 async fn test_app() -> Router {
+    app_with_timing(Timing {
+        second_ms: 1000,
+        countdown_ms: 20,
+        show_ms: 20,
+    })
+    .await
+}
+
+/// Every timer is short: a settings "second" is 10ms.
+async fn fast_app() -> Router {
+    app_with_timing(Timing {
+        second_ms: 10,
+        countdown_ms: 10,
+        show_ms: 10,
+    })
+    .await
+}
+
+async fn app_with_timing(timing: Timing) -> Router {
     let pool = db::connect("sqlite::memory:").await.expect("connect db");
-    app(AppState::new(pool))
+    app(AppState::with_timing(pool, timing))
 }
 
 async fn call(app: &Router, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
@@ -97,6 +118,7 @@ async fn assignment(app: &Router, game_id: &str, player_id: &str) -> Value {
     view["assignment"].clone()
 }
 
+/// Submit a vote.
 async fn vote(app: &Router, game_id: &str, voter: &str, target: &str) -> (StatusCode, Value) {
     post(
         app,
@@ -104,6 +126,51 @@ async fn vote(app: &Router, game_id: &str, voter: &str, target: &str) -> (Status
         json!({ "voter_id": voter, "target_id": target }),
     )
     .await
+}
+
+/// Select someone without submitting.
+async fn select(app: &Router, game_id: &str, voter: &str, target: &str) -> (StatusCode, Value) {
+    call(
+        app,
+        Method::PUT,
+        &format!("{}/current/selection", rounds(game_id)),
+        Some(json!({ "voter_id": voter, "target_id": target })),
+    )
+    .await
+}
+
+async fn ready(app: &Router, game_id: &str, player: &str) -> (StatusCode, Value) {
+    post(
+        app,
+        &format!("{}/current/ready", rounds(game_id)),
+        json!({ "player_id": player }),
+    )
+    .await
+}
+
+/// Poll the current round until it reaches `phase`.
+async fn wait_for_phase(app: &Router, game_id: &str, phase: &str) -> Value {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let (status, view) = get(app, &format!("{}/current", rounds(game_id))).await;
+        if status == StatusCode::OK && view["phase"] == phase {
+            return view;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "round never reached {phase}: {view}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
+/// Everyone reads their question, then wait out the countdown until voting opens.
+async fn start_voting(app: &Router, game_id: &str, players: &[String]) -> Value {
+    for player in players {
+        let (status, view) = ready(app, game_id, player).await;
+        assert_eq!(status, StatusCode::OK, "{view}");
+    }
+    wait_for_phase(app, game_id, "voting").await
 }
 
 #[tokio::test]
@@ -117,6 +184,7 @@ async fn full_round_flow() {
     assert_eq!(game["status"], "lobby");
     assert_eq!(game["settings"]["num_imposters"], 1);
     assert_eq!(game["settings"]["num_rounds"], 5);
+    assert_eq!(game["settings"]["read_seconds"], 20, "default");
     assert_eq!(game["players"].as_array().unwrap().len(), 4);
 
     let (status, round) = post_empty(&app, &rounds(&game_id)).await;
@@ -150,9 +218,21 @@ async fn full_round_flow() {
     assert_eq!(prompts.len(), 3);
     assert!(prompts.iter().all(|p| p == &prompts[0]));
 
-    let (status, view) = post_empty(&app, &format!("{}/current/voting", rounds(&game_id))).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(view["phase"], "voting");
+    // Reading ends once everyone is ready: the countdown starts.
+    for (i, player) in players.iter().enumerate() {
+        let (status, view) = ready(&app, &game_id, player).await;
+        assert_eq!(status, StatusCode::OK, "{view}");
+        assert_eq!(view["ready_ids"].as_array().unwrap().len(), i + 1);
+        if i < players.len() - 1 {
+            assert!(view["answer_at"].is_null());
+        } else {
+            assert_eq!(view["phase"], "answering");
+            let answer_at = view["answer_at"].as_i64().expect("countdown started");
+            assert_eq!(view["deadline"].as_i64().unwrap(), answer_at + 20);
+        }
+    }
+    let view = wait_for_phase(&app, &game_id, "voting").await;
+    assert!(view["deadline"].as_i64().is_some());
 
     // Everyone accuses the imposter; the imposter accuses someone else.
     let scapegoat = players.iter().find(|p| **p != imposter).unwrap();
@@ -247,6 +327,30 @@ async fn rejects_invalid_game_requests() {
         assert!(body["error"].as_str().unwrap().contains("num_rounds"));
     }
 
+    for (field, value) in [
+        ("read_seconds", 2),
+        ("vote_seconds", 301),
+        ("results_seconds", 0),
+    ] {
+        let mut body = json!({ "game_type": "imposter", "num_imposters": 1, "num_rounds": 3 });
+        body[field] = json!(value);
+        let (status, body) = post(&app, "/api/v1/game", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body["error"].as_str().unwrap().contains(field), "{body}");
+    }
+
+    let (status, game) = post(
+        &app,
+        "/api/v1/game",
+        json!({ "game_type": "imposter", "num_imposters": 1, "num_rounds": 3,
+                "read_seconds": 10, "vote_seconds": 60, "results_seconds": 5 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(game["settings"]["read_seconds"], 10);
+    assert_eq!(game["settings"]["vote_seconds"], 60);
+    assert_eq!(game["settings"]["results_seconds"], 5);
+
     let (status, _) = get(&app, "/api/v1/game/does-not-exist").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
@@ -319,9 +423,18 @@ async fn vote_validation() {
     let (status, _) = vote(&app, &game_id, &players[0], &players[1]).await;
     assert_eq!(status, StatusCode::CONFLICT, "still answering");
 
-    post_empty(&app, &format!("{}/current/voting", rounds(&game_id))).await;
-    let (status, _) = post_empty(&app, &format!("{}/current/voting", rounds(&game_id))).await;
-    assert_eq!(status, StatusCode::CONFLICT, "voting already started");
+    let (status, _) = select(&app, &game_id, &players[0], &players[1]).await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "cannot select while answering"
+    );
+    let (status, _) = ready(&app, &game_id, &outsider).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "outsider cannot be ready");
+
+    start_voting(&app, &game_id, &players).await;
+    let (status, _) = ready(&app, &game_id, &players[0]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "reading is over");
 
     let (status, _) = vote(&app, &game_id, &players[0], &players[0]).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "self vote");
@@ -330,11 +443,33 @@ async fn vote_validation() {
     let (status, _) = vote(&app, &game_id, &players[0], "nobody").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Changing a vote replaces it rather than adding a second one.
-    vote(&app, &game_id, &players[0], &players[1]).await;
+    let (status, _) = select(&app, &game_id, &players[0], &players[0]).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "self selection");
+
+    // A selection can change, and isn't a vote until it is submitted.
+    let (status, view) = select(&app, &game_id, &players[0], &players[1]).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["votes_cast"], 0);
+    assert_eq!(
+        view["own_vote"],
+        json!({ "target_id": players[1], "submitted": false })
+    );
+    let (_, view) = select(&app, &game_id, &players[0], &players[2]).await;
+    assert_eq!(view["own_vote"]["target_id"], players[2].as_str());
+
     let (status, view) = vote(&app, &game_id, &players[0], &players[2]).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(view["votes_cast"], 1);
+    assert_eq!(
+        view["own_vote"],
+        json!({ "target_id": players[2], "submitted": true })
+    );
+
+    // A submitted vote is final.
+    let (status, _) = vote(&app, &game_id, &players[0], &players[1]).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = select(&app, &game_id, &players[0], &players[1]).await;
+    assert_eq!(status, StatusCode::CONFLICT);
 
     let (status, _) = get(
         &app,
@@ -361,12 +496,18 @@ async fn forced_reveal_then_next_round() {
     let (status, _) = post_empty(&app, &format!("{}/current/reveal", rounds(&game_id))).await;
     assert_eq!(status, StatusCode::CONFLICT, "cannot reveal before voting");
 
-    post_empty(&app, &format!("{}/current/voting", rounds(&game_id))).await;
+    start_voting(&app, &game_id, &players).await;
     vote(&app, &game_id, &players[0], &players[1]).await;
-    vote(&app, &game_id, &players[2], &players[3]).await;
+    // A selection that was never submitted still counts at the reveal.
+    select(&app, &game_id, &players[2], &players[3]).await;
     let (status, view) = post_empty(&app, &format!("{}/current/reveal", rounds(&game_id))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(view["phase"], "revealed");
+    assert_eq!(view["votes_cast"], 2);
+    assert!(
+        view["deadline"].as_i64().is_some(),
+        "next round is scheduled"
+    );
     assert_eq!(
         view["result"]["imposters_caught"], false,
         "a tie never catches"
@@ -405,7 +546,7 @@ async fn forced_reveal_then_next_round() {
 async fn play_round(app: &Router, game_id: &str, players: &[String]) -> Value {
     let (status, round) = post_empty(app, &rounds(game_id)).await;
     assert_eq!(status, StatusCode::CREATED, "{round}");
-    post_empty(app, &format!("{}/current/voting", rounds(game_id))).await;
+    start_voting(app, game_id, players).await;
     vote(app, game_id, &players[0], &players[1]).await;
     let (status, view) = post_empty(app, &format!("{}/current/reveal", rounds(game_id))).await;
     assert_eq!(status, StatusCode::OK, "{view}");
@@ -447,12 +588,14 @@ async fn last_vote_finishes_single_round_game() {
     let players = add_players(&app, &game_id, 3).await;
 
     post_empty(&app, &rounds(&game_id)).await;
-    post_empty(&app, &format!("{}/current/voting", rounds(&game_id))).await;
+    start_voting(&app, &game_id, &players).await;
     for (i, voter) in players.iter().enumerate() {
         vote(&app, &game_id, voter, &players[(i + 1) % players.len()]).await;
     }
     let (_, game) = get(&app, &format!("/api/v1/game/{game_id}")).await;
     assert_eq!(game["status"], "finished");
+    let (_, view) = get(&app, &format!("{}/current", rounds(&game_id))).await;
+    assert!(view["deadline"].is_null(), "no next round after the last");
 }
 
 type Socket =
@@ -495,11 +638,29 @@ async fn websocket_receives_personalized_events() {
     let started = next_json(&mut socket).await;
     assert_eq!(started["type"], "round_started");
     assert_eq!(started["round_number"], 1);
+    assert!(started["deadline"].as_i64().is_some(), "{started}");
+    assert!(started["server_time"].as_i64().is_some(), "{started}");
     let expected = assignment(&app, &game_id, &players[0]).await;
     assert_eq!(started["assignment"], expected);
 
-    post_empty(&app, &format!("{}/current/voting", rounds(&game_id))).await;
-    assert_eq!(next_json(&mut socket).await["type"], "voting_started");
+    for (i, player) in players.iter().enumerate() {
+        ready(&app, &game_id, player).await;
+        let message = next_json(&mut socket).await;
+        assert_eq!(message["type"], "player_ready");
+        assert_eq!(message["player_id"], player.as_str());
+        assert_eq!(message["ready"], i as i64 + 1);
+        assert_eq!(message["total"], 4);
+    }
+    let countdown = next_json(&mut socket).await;
+    assert_eq!(countdown["type"], "countdown_started", "{countdown}");
+    let answer_at = countdown["answer_at"].as_i64().unwrap();
+    assert_eq!(countdown["voting_at"].as_i64().unwrap(), answer_at + 20);
+    let voting = next_json(&mut socket).await;
+    assert_eq!(voting["type"], "voting_started");
+    assert!(voting["deadline"].as_i64().is_some());
+
+    // Selections aren't announced; submitted votes are.
+    select(&app, &game_id, &players[1], &players[3]).await;
 
     vote(&app, &game_id, &players[1], &players[2]).await;
     let cast = next_json(&mut socket).await;
@@ -512,6 +673,7 @@ async fn websocket_receives_personalized_events() {
     let revealed = next_json(&mut socket).await;
     assert_eq!(revealed["type"], "round_revealed");
     assert_eq!(revealed["result"]["round_number"], 1);
+    assert!(revealed["next_round_at"].is_null());
     // That was the only round, so the game ends.
     assert_eq!(next_json(&mut socket).await["type"], "game_ended");
 
@@ -572,7 +734,11 @@ async fn tv_websocket_streams_round() {
     assert!(started.get("assignment").is_none(), "{started}");
     expect_phase(&mut tv, 1, "answering").await;
 
-    post_empty(&app, &format!("{}/current/voting", rounds(&game_id))).await;
+    for player in &players {
+        ready(&app, &game_id, player).await;
+        assert_eq!(next_json(&mut tv).await["type"], "player_ready");
+    }
+    assert_eq!(next_json(&mut tv).await["type"], "countdown_started");
     assert_eq!(next_json(&mut tv).await["type"], "voting_started");
     expect_phase(&mut tv, 1, "voting").await;
 
@@ -612,15 +778,19 @@ async fn tv_snapshot_lists_voters() {
     let game_id = create_game(&app, 1).await;
     let players = add_players(&app, &game_id, 4).await;
     post_empty(&app, &rounds(&game_id)).await;
-    post_empty(&app, &format!("{}/current/voting", rounds(&game_id))).await;
+    start_voting(&app, &game_id, &players).await;
     vote(&app, &game_id, &players[2], &players[0]).await;
     vote(&app, &game_id, &players[1], &players[0]).await;
+    select(&app, &game_id, &players[3], &players[0]).await;
 
     let addr = serve(&app).await;
     let mut tv = connect_tv(addr, &game_id).await;
     let snapshot = next_json(&mut tv).await;
     assert_eq!(snapshot["round"]["phase"], "voting");
     assert!(snapshot["round"]["assignment"].is_null());
+    assert!(snapshot["round"]["own_vote"].is_null());
+    assert_eq!(snapshot["round"]["ready_ids"].as_array().unwrap().len(), 4);
+    // Only submitted votes, not selections.
     let mut expected = vec![players[1].clone(), players[2].clone()];
     expected.sort();
     assert_eq!(snapshot["voter_ids"], json!(expected));
@@ -637,4 +807,51 @@ async fn tv_websocket_rejects_unknown_game() {
         }
         other => panic!("expected an HTTP 404, got {other:?}"),
     }
+}
+
+/// With nobody pressing anything, every timer moves the game along: reading
+/// runs out, the countdown and voting run out (counting selections), and the
+/// next round starts after the results.
+#[tokio::test]
+async fn timers_run_the_round() {
+    let app = fast_app().await;
+    let (status, game) = post(
+        &app,
+        "/api/v1/game",
+        json!({ "game_type": "imposter", "num_imposters": 1, "num_rounds": 2,
+                "read_seconds": 3, "vote_seconds": 3, "results_seconds": 3 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let game_id = game["id"].as_str().unwrap().to_string();
+    let players = add_players(&app, &game_id, 3).await;
+
+    let (_, round) = post_empty(&app, &rounds(&game_id)).await;
+    let started_at = round["deadline"].as_i64().unwrap() - 30;
+    // Only one player gets ready; reading runs out anyway.
+    ready(&app, &game_id, &players[0]).await;
+
+    let view = wait_for_phase(&app, &game_id, "voting").await;
+    let answer_at = view["answer_at"].as_i64().unwrap();
+    assert!(
+        answer_at >= started_at + 30 + 10,
+        "countdown after reading time"
+    );
+
+    // One submits, one only selects, one does nothing.
+    vote(&app, &game_id, &players[0], &players[1]).await;
+    select(&app, &game_id, &players[1], &players[2]).await;
+
+    let view = wait_for_phase(&app, &game_id, "revealed").await;
+    assert_eq!(view["round_number"], 1);
+    let votes = view["result"]["votes"].as_array().unwrap();
+    assert_eq!(votes.len(), 2, "the selection was submitted automatically");
+    assert_eq!(view["votes_cast"], 2);
+
+    // The next round starts by itself, and the game ends after it.
+    let view = wait_for_phase(&app, &game_id, "answering").await;
+    assert_eq!(view["round_number"], 2);
+    wait_for_phase(&app, &game_id, "revealed").await;
+    let (_, game) = get(&app, &format!("/api/v1/game/{game_id}")).await;
+    assert_eq!(game["status"], "finished");
 }
