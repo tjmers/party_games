@@ -63,6 +63,20 @@ describe("imposter reducer", () => {
     expect(s.game?.players.map((p) => p.id)).toEqual(["a", "b", "c", "d"]);
   });
 
+  it("drops removed players and takes the round's new counts", () => {
+    let s = run(
+      { type: "snapshot", game, round: null },
+      { type: "round_started", round_number: 1, phase: "answering", chooser_id: null, mode: "raise_hand", deadline: 1000 },
+      { type: "voting_started", round_number: 1, deadline: 2000 },
+      { type: "own_vote", round_number: 1, own_vote: { target_id: "c", submitted: true } },
+      { type: "vote_cast", round_number: 1, voter_id: "b", votes: 1, total: 3 },
+    );
+    s = reduce(s, { type: "player_removed", player: player("c"), round_number: 1, ready_ids: [], voter_ids: [], total: 2 });
+    expect(s.game?.players.map((p) => p.id)).toEqual(["a", "b"]);
+    expect(s.round).toMatchObject({ votes_cast: 0, total_players: 2, own_vote: null });
+    expect(s.voterIds).toEqual([]);
+  });
+
   it("plays a round through to the reveal", () => {
     const assignment = { player_id: "b", is_imposter: false, prompt: "Can you swim?" };
     let s = run(

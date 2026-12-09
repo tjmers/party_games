@@ -43,6 +43,26 @@ export function reduce(state: ImposterState, event: Action): ImposterState {
       return { ...state, game: { ...state.game, players: [...state.game.players, event.player] } };
     }
 
+    case "player_removed": {
+      const gone = event.player.id;
+      const next = state.game
+        ? { ...state, game: { ...state.game, players: state.game.players.filter((p) => p.id !== gone) } }
+        : state;
+      if (!next.round || next.round.round_number !== event.round_number) return next;
+      return {
+        ...next,
+        round: {
+          ...next.round,
+          ready_ids: event.ready_ids,
+          votes_cast: event.voter_ids.length,
+          total_players: event.total,
+          // A vote for the removed player was deleted: this player can vote again.
+          own_vote: next.round.own_vote?.target_id === gone ? null : next.round.own_vote,
+        },
+        voterIds: event.voter_ids,
+      };
+    }
+
     case "round_started":
       return {
         ...state,

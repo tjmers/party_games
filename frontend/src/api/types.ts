@@ -122,6 +122,15 @@ type SocketMessage =
     }
   | { type: "player_joined"; player: Player }
   | {
+      /** A player was kicked. The counts are the current round's afterwards; `round_number` is null before the first round. */
+      type: "player_removed";
+      player: Player;
+      round_number: number | null;
+      ready_ids: string[];
+      voter_ids: string[];
+      total: number;
+    }
+  | {
       type: "round_started";
       round_number: number;
       phase: Phase;
