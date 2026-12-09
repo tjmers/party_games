@@ -1,0 +1,66 @@
+import type { GameDetail, Player, RoundView } from "./types";
+
+const BASE = "/api/v1";
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(BASE + path, {
+      method,
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError("Can't reach the server", 0);
+  }
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) {
+    throw new ApiError(data?.error ?? `Request failed (${res.status})`, res.status);
+  }
+  return data as T;
+}
+
+const imposter = (gameId: string) => `/game/${encodeURIComponent(gameId)}/imposter`;
+
+export const api = {
+  createImposterGame: (numImposters: number) =>
+    request<GameDetail>("POST", "/game", { game_type: "imposter", num_imposters: numImposters }),
+  getGame: (gameId: string) => request<GameDetail>("GET", `/game/${encodeURIComponent(gameId)}`),
+  endGame: (gameId: string) =>
+    request<GameDetail>("POST", `/game/${encodeURIComponent(gameId)}/end`),
+  joinGame: (gameId: string, name: string) =>
+    request<Player>("POST", "/player", { game_id: gameId, name }),
+
+  startRound: (gameId: string) => request<RoundView>("POST", `${imposter(gameId)}/rounds`),
+  startVoting: (gameId: string) =>
+    request<RoundView>("POST", `${imposter(gameId)}/rounds/current/voting`),
+  castVote: (gameId: string, voterId: string, targetId: string) =>
+    request<RoundView>("POST", `${imposter(gameId)}/rounds/current/votes`, {
+      voter_id: voterId,
+      target_id: targetId,
+    }),
+  reveal: (gameId: string) => request<RoundView>("POST", `${imposter(gameId)}/rounds/current/reveal`),
+};
+
+/** Absolute ws:// or wss:// URL for an API path, relative to the current page. */
+export function wsUrl(path: string): string {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${location.host}${BASE}${path}`;
+}
+
+export const socketPaths = {
+  player: (gameId: string, playerId: string) =>
+    `/game/${encodeURIComponent(gameId)}/ws?player_id=${encodeURIComponent(playerId)}`,
+  tv: (gameId: string) => `${imposter(gameId)}/tv`,
+};
