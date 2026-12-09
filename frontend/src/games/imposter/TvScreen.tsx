@@ -5,8 +5,9 @@ import type { GameDetail } from "../../api/types";
 import { Button, Centered, ConnectionDot, ErrorToast, Loading } from "../../components/ui";
 import { useAction } from "../../hooks/useAction";
 import { useImposterGame } from "../../hooks/useImposterGame";
+import { MODES, modeLabel } from "./modes";
 import { ResultPanel } from "./Result";
-import { minPlayers, roundLabel } from "./state";
+import { minPlayers, playerName, roundLabel } from "./state";
 import { Countdown, TimeLeft, secondsLeft, useNow } from "./Timers";
 
 /** The shared screen. Uses the TV socket, which never carries secrets. */
@@ -48,21 +49,39 @@ export default function TvScreen() {
     );
   } else if (!round) {
     body = <Lobby game={game} onStart={act("start", () => api.startRound(gameId))} starting={pending === "start"} />;
+  } else if (round.phase === "choosing") {
+    body = (
+      <div className="stack center">
+        <p className="label">{roundLabel(game, round.round_number)}</p>
+        <h1 className="huge">{round.chooser_id ? playerName(game, round.chooser_id) : "Someone"} is picking the game</h1>
+        <p className="lead">Check your phone if it's you!</p>
+        <TimeLeft deadline={round.deadline} now={now} total={game.settings.choose_seconds} />
+        <ul className="mode-grid">
+          {game.settings.modes.map((mode) => (
+            <li key={mode} className="mode-option card">
+              <span className="mode-emoji" aria-hidden>{MODES[mode].emoji}</span>
+              <strong>{MODES[mode].name}</strong>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
   } else if (round.phase === "answering" && round.answer_at !== null) {
     body = (
       <Centered>
         <p className="label">{roundLabel(game, round.round_number)}</p>
-        <Countdown answerAt={round.answer_at} now={now} />
+        <Countdown answerAt={round.answer_at} now={now} mode={round.mode} />
       </Centered>
     );
   } else if (round.phase === "answering") {
     body = (
       <div className="stack center">
         <p className="label">{roundLabel(game, round.round_number)}</p>
+        {round.mode && <span className="mode-banner">{modeLabel(round.mode)}</span>}
         <h1 className="huge">Check your phone</h1>
         <p className="lead">
-          Read your question and press ready. Then on the countdown, everyone answers with a{" "}
-          <span className="thumbs">👍</span> or <span className="thumbs">👎</span>
+          Read your prompt and press ready. Then on the countdown, everyone answers at once
+          {round.mode ? `: ${MODES[round.mode].how.replace(/\.$/, "").toLowerCase()}` : ""}.
         </p>
         <TimeLeft deadline={round.deadline} now={now} total={game.settings.read_seconds} />
         <ul className="player-grid">

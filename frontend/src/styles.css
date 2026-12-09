@@ -183,3 +183,15 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .countdown-go { font-size: clamp(3.5rem, 14vw, 8rem); font-weight: 900; animation: pop 0.35s ease-out; }
 .countdown-now { font-size: clamp(1.5rem, 5vw, 3rem); font-weight: 800; }
 @keyframes count { from { transform: scale(1.4); opacity: 0.2; } 30% { transform: scale(1); opacity: 1; } }
+
+/* Game modes */
+.mode-picker { display: flex; flex-direction: column; gap: 0.5rem; }
+.mode-chips { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.mode-chip { font: inherit; color: inherit; cursor: pointer; padding: 0.45em 0.9em; border-radius: 999px; border: 1px solid var(--border); background: transparent; opacity: 0.65; }
+.mode-chip-on { opacity: 1; border-color: var(--accent); background: #ffcc3322; font-weight: 700; }
+.mode-chip:disabled { cursor: default; }
+.mode-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.75rem; list-style: none; padding: 0; margin: 0; }
+.mode-option { width: 100%; flex-direction: column; gap: 0.25rem; padding: 1rem; }
+.mode-emoji { font-size: 2.5rem; line-height: 1; }
+.mode-banner { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 700; padding: 0.3em 0.9em; border-radius: 999px; background: #ffcc3322; border: 1px solid var(--accent); align-self: center; }
+.secret-how { font-weight: 600; }

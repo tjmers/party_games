@@ -1,6 +1,8 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
+import type { Mode, ModeInfo } from "../api/types";
+import { MODES } from "../games/imposter/modes";
 import { Button, ErrorToast } from "../components/ui";
 import { useAction } from "../hooks/useAction";
 import { parseGameId } from "../lib/session";
@@ -16,17 +18,43 @@ export default function Home() {
   const navigate = useNavigate();
   const [imposters, setImposters] = useState(1);
   const [rounds, setRounds] = useState(5);
+  const [modes, setModes] = useState<ModeInfo[] | null>(null);
+  const [enabled, setEnabled] = useState<Mode[]>([]);
+  const [chooseSeconds, setChooseSeconds] = useState(15);
   const [readSeconds, setReadSeconds] = useState(20);
   const [voteSeconds, setVoteSeconds] = useState(30);
   const [resultsSeconds, setResultsSeconds] = useState(15);
   const [code, setCode] = useState("");
   const { run, pending, error, clearError } = useAction();
 
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .listModes()
+      .then((list) => {
+        if (cancelled) return;
+        setModes(list);
+        setEnabled(list.filter((m) => m.enabled_by_default).map((m) => m.id));
+      })
+      // Without the list, the game gets the server's default modes.
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const toggleMode = (mode: Mode) =>
+    setEnabled((current) =>
+      current.includes(mode) ? current.filter((m) => m !== mode) : [...current, mode],
+    );
+
   const host = () =>
     run("host", async () => {
       const game = await api.createImposterGame({
         num_imposters: imposters,
         num_rounds: rounds,
+        modes: modes ? enabled : undefined,
+        choose_seconds: chooseSeconds,
         read_seconds: readSeconds,
         vote_seconds: voteSeconds,
         results_seconds: resultsSeconds,
@@ -45,8 +73,9 @@ export default function Home() {
       <header className="hero">
         <h1 className="logo">Imposter</h1>
         <p className="muted">
-          Everyone gets the same yes/no question, except the imposters. Answer with a thumbs up or
-          down, then vote out whoever is bluffing.
+          Everyone gets the same prompt, except the imposters. Answer it all at once by raising a
+          hand, pointing, holding up fingers, grabbing something or acting it out, then vote out
+          whoever is bluffing.
         </p>
       </header>
 
@@ -55,11 +84,42 @@ export default function Home() {
         <p className="muted small">Open this on the TV or laptop everyone can see.</p>
         <Stepper label="Imposters" value={imposters} onChange={setImposters} min={1} max={MAX_IMPOSTERS} />
         <Stepper label="Rounds" value={rounds} onChange={setRounds} min={1} max={MAX_ROUNDS} />
+        {modes && (
+          <div className="mode-picker" role="group" aria-label="Game modes">
+            <span>Game modes</span>
+            <div className="mode-chips">
+              {modes.map((m) => {
+                const on = enabled.includes(m.id);
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className={`mode-chip ${on ? "mode-chip-on" : ""}`}
+                    aria-pressed={on}
+                    onClick={() => toggleMode(m.id)}
+                  >
+                    <span aria-hidden>{MODES[m.id]?.emoji}</span> {MODES[m.id]?.name ?? m.name}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="muted small">
+              {enabled.length > 1
+                ? "Before each round, a player takes a turn picking the mode."
+                : enabled.length === 1
+                  ? "Every round uses this mode."
+                  : "Pick at least one mode."}
+            </p>
+          </div>
+        )}
+        {enabled.length > 1 && (
+          <Stepper label="Time to pick the mode" value={chooseSeconds} onChange={setChooseSeconds} min={MIN_TIMER} max={MAX_TIMER} step={TIMER_STEP} unit="s" />
+        )}
         <Stepper label="Time to read" value={readSeconds} onChange={setReadSeconds} min={MIN_TIMER} max={MAX_TIMER} step={TIMER_STEP} unit="s" />
         <Stepper label="Time to vote" value={voteSeconds} onChange={setVoteSeconds} min={MIN_TIMER} max={MAX_TIMER} step={TIMER_STEP} unit="s" />
         <Stepper label="Results before next round" value={resultsSeconds} onChange={setResultsSeconds} min={MIN_TIMER} max={MAX_TIMER} step={TIMER_STEP} unit="s" />
         <p className="muted small">Needs at least {imposters + 2} players.</p>
-        <Button size="lg" onClick={host} pending={pending === "host"}>
+        <Button size="lg" onClick={host} pending={pending === "host"} disabled={modes !== null && enabled.length === 0}>
           Create game
         </Button>
       </section>

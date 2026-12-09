@@ -1,13 +1,14 @@
 import { useRef, useState, type Dispatch } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { ApiError, api, socketPaths } from "../../api/client";
-import type { Assignment, GameDetail, Player, RoundView } from "../../api/types";
+import type { Assignment, GameDetail, Mode, Player, RoundView } from "../../api/types";
 import { Button, Centered, ConnectionDot, ErrorToast, Loading } from "../../components/ui";
 import { useAction } from "../../hooks/useAction";
 import { useImposterGame } from "../../hooks/useImposterGame";
 import { session } from "../../lib/session";
+import { MODES, modeLabel } from "./modes";
 import { ResultPanel } from "./Result";
-import { type Action, roundLabel } from "./state";
+import { type Action, playerName, roundLabel } from "./state";
 import { Countdown, TimeLeft, secondsLeft, useNow } from "./Timers";
 
 const UNKNOWN_PLAYER = "unknown-player";
@@ -68,11 +69,55 @@ export default function PlayerScreen() {
         </ul>
       </div>
     );
+  } else if (round.phase === "choosing") {
+    const choosing = round.chooser_id === playerId;
+    body = (
+      <div className="stack">
+        <div className="row spread">
+          <p className="label">{roundLabel(game, round.round_number)}</p>
+          <TimeLeft deadline={round.deadline} now={now} total={game.settings.choose_seconds} />
+        </div>
+        {choosing ? (
+          <>
+            <h2>Your turn: pick the game</h2>
+            <p className="muted small">Everyone answers this round's prompt this way. If time runs out, one is picked at random.</p>
+            <ul className="mode-grid">
+              {game.settings.modes.map((mode) => (
+                <li key={mode}>
+                  <Button
+                    variant="secondary"
+                    size="lg"
+                    className="mode-option"
+                    onClick={() => run(`mode:${mode}`, () => api.chooseMode(gameId, playerId, mode))}
+                    pending={pending === `mode:${mode}`}
+                    disabled={pending?.startsWith("mode:")}
+                  >
+                    <span className="mode-emoji" aria-hidden>{MODES[mode].emoji}</span>
+                    {MODES[mode].name}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <>
+            <h2>{round.chooser_id ? playerName(game, round.chooser_id) : "Someone"} is picking the game…</h2>
+            <div className="mode-chips">
+              {game.settings.modes.map((mode) => (
+                <span key={mode} className="mode-chip">
+                  {modeLabel(mode)}
+                </span>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    );
   } else if (round.phase === "answering" && round.answer_at !== null) {
     body = (
       <div className="stack">
         <p className="label">{roundLabel(game, round.round_number)}</p>
-        <Countdown answerAt={round.answer_at} now={now} />
+        <Countdown answerAt={round.answer_at} now={now} mode={round.mode} />
       </div>
     );
   } else if (round.phase === "answering") {
@@ -83,7 +128,12 @@ export default function PlayerScreen() {
           <p className="label">{roundLabel(game, round.round_number)}</p>
           <TimeLeft deadline={round.deadline} now={now} total={game.settings.read_seconds} />
         </div>
-        {round.assignment ? <SecretCard assignment={round.assignment} /> : <Loading label="Getting your question…" />}
+        {round.mode && <span className="mode-banner">{modeLabel(round.mode)}</span>}
+        {round.assignment ? (
+          <SecretCard assignment={round.assignment} mode={round.mode} />
+        ) : (
+          <Loading label="Getting your prompt…" />
+        )}
         {ready ? (
           <p className="ready-note">
             You're ready. Waiting for the others ({round.ready_ids.length} / {round.total_players})…
@@ -94,7 +144,7 @@ export default function PlayerScreen() {
           </Button>
         )}
         <p className="muted small center">
-          When everyone's ready or time runs out, a countdown starts. On zero, everyone answers with 👍 or 👎.
+          When everyone's ready or time runs out, a countdown starts. On zero, everyone answers at once.
         </p>
       </div>
     );
@@ -136,8 +186,9 @@ export default function PlayerScreen() {
   );
 }
 
-/** Press and hold to see your question (or that you're the imposter), so neighbours can't peek. */
-function SecretCard({ assignment }: { assignment: Assignment }) {
+/** Press and hold to see your prompt (or that you're the imposter), so neighbours can't peek. */
+function SecretCard({ assignment, mode }: { assignment: Assignment; mode: Mode | null }) {
+  const display = mode ? MODES[mode] : null;
   const [shown, setShown] = useState(false);
   const show = () => setShown(true);
   const hide = () => setShown(false);
@@ -157,17 +208,18 @@ function SecretCard({ assignment }: { assignment: Assignment }) {
       {!shown ? (
         <>
           <span className="secret-icon" aria-hidden>👆</span>
-          <span>Press and hold to see your question</span>
+          <span>Press and hold to see your prompt</span>
         </>
       ) : assignment.is_imposter ? (
         <>
           <span className="secret-title">You're the imposter</span>
-          <span>You don't get a question. Watch the others and bluff your answer!</span>
+          <span>You don't get a prompt. {display?.bluff ?? "Watch the others and bluff your answer!"}</span>
         </>
       ) : (
         <>
-          <span className="label">Your question</span>
+          <span className="label">Your prompt</span>
           <span className="secret-title">{assignment.prompt}</span>
+          {display && <span className="secret-how">{display.how}</span>}
         </>
       )}
     </button>

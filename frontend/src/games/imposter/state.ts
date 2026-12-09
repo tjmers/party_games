@@ -49,7 +49,9 @@ export function reduce(state: ImposterState, event: Action): ImposterState {
         game: state.game && { ...state.game, status: "in_progress" },
         round: {
           round_number: event.round_number,
-          phase: "answering",
+          phase: event.phase,
+          chooser_id: event.chooser_id,
+          mode: event.mode,
           deadline: event.deadline,
           answer_at: null,
           ready_ids: [],
@@ -61,6 +63,16 @@ export function reduce(state: ImposterState, event: Action): ImposterState {
         },
         voterIds: [],
       };
+
+    case "mode_chosen":
+      return withRound(state, event.round_number, (round) => ({
+        ...round,
+        phase: "answering",
+        mode: event.mode,
+        deadline: event.deadline,
+        answer_at: null,
+        assignment: event.assignment ?? round.assignment,
+      }));
 
     case "player_ready":
       return withRound(state, event.round_number, (round) =>

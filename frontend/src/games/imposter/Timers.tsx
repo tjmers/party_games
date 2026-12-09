@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import type { Mode } from "../../api/types";
+import { MODES } from "./modes";
 
 const TICK_MS = 50;
 
@@ -35,10 +37,12 @@ export function TimeLeft({ deadline, now, total }: { deadline: number | null; no
 }
 
 /**
- * 3, 2, 1, then everyone shows their answer at `answerAt`. Every screen
- * runs off the same server timestamp, so they all hit zero together.
+ * 3, 2, 1, then everyone shows their answer at `answerAt`, in the round's
+ * mode. Every screen runs off the same server timestamp, so they all hit
+ * zero together.
  */
-export function Countdown({ answerAt, now }: { answerAt: number; now: number }) {
+export function Countdown({ answerAt, now, mode }: { answerAt: number; now: number; mode: Mode | null }) {
+  const display = mode ? MODES[mode] : null;
   const left = secondsLeft(answerAt, now);
   if (left > 0) {
     return (
@@ -52,10 +56,10 @@ export function Countdown({ answerAt, now }: { answerAt: number; now: number }) 
   }
   return (
     <div className="countdown">
-      <span className="countdown-go">
-        <span aria-hidden>👍</span> or <span aria-hidden>👎</span>
+      <span className="countdown-go" aria-hidden>
+        {display?.emoji ?? "👀"}
       </span>
-      <p className="countdown-now">Show your answer now!</p>
+      <p className="countdown-now">{display?.go ?? "Show your answer now!"}</p>
     </div>
   );
 }

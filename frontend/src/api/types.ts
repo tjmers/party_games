@@ -2,7 +2,16 @@
 
 export type GameType = "imposter";
 export type GameStatus = "lobby" | "in_progress" | "finished";
-export type Phase = "answering" | "voting" | "revealed";
+export type Phase = "choosing" | "answering" | "voting" | "revealed";
+/** How players answer a round's prompt. */
+export type Mode = "raise_hand" | "point" | "fingers" | "object" | "emote";
+
+/** A mode from `GET /imposter/modes`. */
+export interface ModeInfo {
+  id: Mode;
+  name: string;
+  enabled_by_default: boolean;
+}
 
 export interface Player {
   id: string;
@@ -15,6 +24,10 @@ export interface ImposterSettings {
   num_imposters: number;
   /** The game finishes automatically once this many rounds are revealed. */
   num_rounds: number;
+  /** The modes rounds can be played in. Omit when creating to use the defaults. */
+  modes: Mode[];
+  /** How long the chooser gets to pick the round's mode. */
+  choose_seconds: number;
   /** How long players get to read their question before the countdown. */
   read_seconds: number;
   /** How long voting stays open. */
@@ -58,6 +71,7 @@ export interface VoteTally {
 
 export interface RoundResult {
   round_number: number;
+  mode: Mode;
   prompt: string;
   imposter_ids: string[];
   votes: Vote[];
@@ -71,8 +85,12 @@ export interface RoundResult {
 export interface RoundView {
   round_number: number;
   phase: Phase;
+  /** Who picks the mode; `null` when the game has only one mode. */
+  chooser_id: string | null;
+  /** `null` while choosing. */
+  mode: Mode | null;
   /**
-   * When the current step ends: reading (answering, no `answer_at`), the
+   * When the current step ends: choosing, reading (answering, no `answer_at`), the
    * countdown and showing answers (answering with `answer_at`), voting, or
    * the results before the next round (`null` after the last round).
    */
@@ -103,7 +121,17 @@ type SocketMessage =
       voter_ids?: string[];
     }
   | { type: "player_joined"; player: Player }
-  | { type: "round_started"; round_number: number; deadline: number | null; assignment?: Assignment }
+  | {
+      type: "round_started";
+      round_number: number;
+      phase: Phase;
+      chooser_id: string | null;
+      mode: Mode | null;
+      deadline: number | null;
+      /** Player socket only, once the round has a mode. */
+      assignment?: Assignment;
+    }
+  | { type: "mode_chosen"; round_number: number; mode: Mode; deadline: number | null; assignment?: Assignment }
   | { type: "player_ready"; round_number: number; player_id: string; ready: number; total: number }
   | { type: "countdown_started"; round_number: number; answer_at: number; voting_at: number }
   | { type: "voting_started"; round_number: number; deadline: number | null }

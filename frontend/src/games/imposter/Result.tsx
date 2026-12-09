@@ -1,7 +1,8 @@
 import type { GameDetail, RoundResult } from "../../api/types";
+import { modeLabel } from "./modes";
 import { playerName } from "./state";
 
-/** The reveal: question, imposters, verdict and a vote bar per player. */
+/** The reveal: mode, prompt, imposters, verdict and a vote bar per player. */
 export function ResultPanel({ game, result, compact = false }: { game: GameDetail; result: RoundResult; compact?: boolean }) {
   const counts = new Map(result.tally.map((t) => [t.player_id, t.votes]));
   const rows = [...game.players]
@@ -17,7 +18,7 @@ export function ResultPanel({ game, result, compact = false }: { game: GameDetai
         {result.imposters_caught ? "Imposter caught!" : tie ? "It's a tie: the imposter got away!" : "The imposter got away!"}
       </div>
 
-      <p className="label">The question was</p>
+      <p className="label">{modeLabel(result.mode)} · The prompt was</p>
       <p className="prompt">“{result.prompt}”</p>
 
       <p className="label">{imposters.length === 1 ? "The imposter was" : "The imposters were"}</p>

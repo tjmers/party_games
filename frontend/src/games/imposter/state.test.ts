@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GameDetail, Player, RoundResult } from "../../api/types";
-import { initialState, reduce, type ImposterState } from "./state";
+import { initialState, reduce, type Action, type ImposterState } from "./state";
 
 const player = (id: string): Player => ({ id, game_id: "g", name: id.toUpperCase(), created_at: "" });
 
@@ -10,12 +10,21 @@ const game: GameDetail = {
   status: "lobby",
   created_at: "",
   max_players: 32,
-  settings: { num_imposters: 1, num_rounds: 3, read_seconds: 20, vote_seconds: 30, results_seconds: 15 },
+  settings: {
+    num_imposters: 1,
+    num_rounds: 3,
+    modes: ["raise_hand", "point"],
+    choose_seconds: 15,
+    read_seconds: 20,
+    vote_seconds: 30,
+    results_seconds: 15,
+  },
   players: [player("a"), player("b"), player("c")],
 };
 
 const result: RoundResult = {
   round_number: 1,
+  mode: "raise_hand",
   prompt: "Can you swim?",
   imposter_ids: ["a"],
   votes: [],
@@ -23,6 +32,15 @@ const result: RoundResult = {
   most_voted: ["a"],
   imposters_caught: true,
 };
+
+const started = (round_number: number): Action => ({
+  type: "round_started",
+  round_number,
+  phase: "answering",
+  chooser_id: null,
+  mode: "raise_hand",
+  deadline: null,
+});
 
 function run(...events: Parameters<typeof reduce>[1][]): ImposterState {
   return events.reduce(reduce, initialState);
@@ -49,7 +67,7 @@ describe("imposter reducer", () => {
     const assignment = { player_id: "b", is_imposter: false, prompt: "Can you swim?" };
     let s = run(
       { type: "snapshot", game, round: null },
-      { type: "round_started", round_number: 1, deadline: 1000, assignment },
+      { type: "round_started", round_number: 1, phase: "answering", chooser_id: null, mode: "raise_hand", deadline: 1000, assignment },
     );
     expect(s.game?.status).toBe("in_progress");
     expect(s.round).toMatchObject({ phase: "answering", total_players: 3, assignment, deadline: 1000, answer_at: null, ready_ids: [] });
@@ -74,8 +92,20 @@ describe("imposter reducer", () => {
     expect(s.round?.assignment).toBe(assignment);
   });
 
+  it("waits for the chooser, then takes the mode and assignment", () => {
+    const assignment = { player_id: "b", is_imposter: true, prompt: null };
+    let s = run(
+      { type: "snapshot", game, round: null },
+      { type: "round_started", round_number: 1, phase: "choosing", chooser_id: "c", mode: null, deadline: 500 },
+    );
+    expect(s.round).toMatchObject({ phase: "choosing", chooser_id: "c", mode: null, assignment: null, deadline: 500 });
+
+    s = reduce(s, { type: "mode_chosen", round_number: 1, mode: "point", deadline: 2000, assignment });
+    expect(s.round).toMatchObject({ phase: "answering", chooser_id: "c", mode: "point", assignment, deadline: 2000 });
+  });
+
   it("keeps a submitted vote over a late selection response", () => {
-    let s = run({ type: "snapshot", game, round: null }, { type: "round_started", round_number: 1, deadline: null });
+    let s = run({ type: "snapshot", game, round: null }, started(1));
     s = reduce(s, { type: "own_vote", round_number: 1, own_vote: { target_id: "a", submitted: false } });
     expect(s.round?.own_vote).toEqual({ target_id: "a", submitted: false });
     s = reduce(s, { type: "own_vote", round_number: 1, own_vote: { target_id: "c", submitted: true } });
@@ -86,7 +116,7 @@ describe("imposter reducer", () => {
   it("clears voters when a new round starts", () => {
     const s = run(
       { type: "snapshot", game, round: null, voter_ids: ["a", "b"] },
-      { type: "round_started", round_number: 2, deadline: null },
+      started(2),
     );
     expect(s.voterIds).toEqual([]);
     expect(s.round?.assignment).toBeNull();
@@ -95,7 +125,7 @@ describe("imposter reducer", () => {
   it("ignores events for another round", () => {
     const s1 = run(
       { type: "snapshot", game, round: null },
-      { type: "round_started", round_number: 2, deadline: null },
+      started(2),
     );
     const s2 = reduce(s1, { type: "voting_started", round_number: 1, deadline: null });
     expect(s2).toBe(s1);

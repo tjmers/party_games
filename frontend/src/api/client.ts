@@ -1,4 +1,4 @@
-import type { GameDetail, ImposterSettings, Player, RoundView } from "./types";
+import type { GameDetail, ImposterSettings, Mode, ModeInfo, Player, RoundView } from "./types";
 
 const BASE = "/api/v1";
 
@@ -34,13 +34,17 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 const imposter = (gameId: string) => `/game/${encodeURIComponent(gameId)}/imposter`;
 
 export const api = {
-  createImposterGame: (settings: ImposterSettings) =>
+  /** Leave `modes` out to use the server's defaults. */
+  createImposterGame: (settings: Omit<ImposterSettings, "modes"> & { modes?: Mode[] }) =>
     request<GameDetail>("POST", "/game", { game_type: "imposter", ...settings }),
   getGame: (gameId: string) => request<GameDetail>("GET", `/game/${encodeURIComponent(gameId)}`),
   joinGame: (gameId: string, name: string) =>
     request<Player>("POST", "/player", { game_id: gameId, name }),
 
+  listModes: () => request<ModeInfo[]>("GET", "/imposter/modes"),
   startRound: (gameId: string) => request<RoundView>("POST", `${imposter(gameId)}/rounds`),
+  chooseMode: (gameId: string, playerId: string, mode: Mode) =>
+    request<RoundView>("POST", `${imposter(gameId)}/rounds/current/mode`, { player_id: playerId, mode }),
   markReady: (gameId: string, playerId: string) =>
     request<RoundView>("POST", `${imposter(gameId)}/rounds/current/ready`, { player_id: playerId }),
   /** Choose whom to vote for without submitting. Submitted automatically if voting runs out. */
