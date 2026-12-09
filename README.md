@@ -7,14 +7,14 @@ The only game type so far is **imposter**. Each round, the server secretly picks
 ## Running
 
 ```sh
-cargo run                       # listens on 0.0.0.0:3000, database in ./party_games.db
+cargo run                       # listens on 0.0.0.0:6767, database in ./party_games.db
 cargo test                      # unit + integration tests (in-memory SQLite)
 ```
 
 | Env var        | Default                            |
 |----------------|------------------------------------|
 | `DATABASE_URL` | `sqlite://party_games.db?mode=rwc` |
-| `BIND_ADDR`    | `0.0.0.0:3000`                     |
+| `BIND_ADDR`    | `0.0.0.0:6767`                     |
 | `RUST_LOG`     | `party_games=info,tower_http=info` |
 
 Migrations in `migrations/` run on startup.
