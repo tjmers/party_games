@@ -1,0 +1,455 @@
+//! End-to-end tests that drive the full router against an in-memory database.
+
+use axum::{
+    Router,
+    body::Body,
+    http::{Method, Request, StatusCode},
+};
+use futures_util::StreamExt;
+use http_body_util::BodyExt;
+use party_games::{AppState, app, db};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+async fn test_app() -> Router {
+    let pool = db::connect("sqlite::memory:").await.expect("connect db");
+    app(AppState::new(pool))
+}
+
+async fn call(app: &Router, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let mut request = Request::builder().method(method).uri(uri);
+    let body = match body {
+        Some(json) => {
+            request = request.header("content-type", "application/json");
+            Body::from(json.to_string())
+        }
+        None => Body::empty(),
+    };
+    let response = app
+        .clone()
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let value = serde_json::from_slice(&bytes)
+        .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+    (status, value)
+}
+
+async fn get(app: &Router, uri: &str) -> (StatusCode, Value) {
+    call(app, Method::GET, uri, None).await
+}
+
+async fn post(app: &Router, uri: &str, body: Value) -> (StatusCode, Value) {
+    call(app, Method::POST, uri, Some(body)).await
+}
+
+async fn post_empty(app: &Router, uri: &str) -> (StatusCode, Value) {
+    call(app, Method::POST, uri, None).await
+}
+
+async fn create_game(app: &Router, num_imposters: u32) -> String {
+    let (status, game) = post(
+        app,
+        "/api/v1/game",
+        json!({ "game_type": "imposter", "num_imposters": num_imposters }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{game}");
+    game["id"].as_str().unwrap().to_string()
+}
+
+async fn add_player(app: &Router, game_id: &str, name: &str) -> String {
+    let (status, player) = post(
+        app,
+        "/api/v1/player",
+        json!({ "game_id": game_id, "name": name }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{player}");
+    player["id"].as_str().unwrap().to_string()
+}
+
+async fn add_players(app: &Router, game_id: &str, count: usize) -> Vec<String> {
+    let mut ids = Vec::new();
+    for i in 0..count {
+        ids.push(add_player(app, game_id, &format!("player{i}")).await);
+    }
+    ids
+}
+
+fn rounds(game_id: &str) -> String {
+    format!("/api/v1/game/{game_id}/imposter/rounds")
+}
+
+async fn assignment(app: &Router, game_id: &str, player_id: &str) -> Value {
+    let (status, view) = get(
+        app,
+        &format!("{}/current?player_id={player_id}", rounds(game_id)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    view["assignment"].clone()
+}
+
+async fn vote(app: &Router, game_id: &str, voter: &str, target: &str) -> (StatusCode, Value) {
+    post(
+        app,
+        &format!("{}/current/votes", rounds(game_id)),
+        json!({ "voter_id": voter, "target_id": target }),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn full_round_flow() {
+    let app = test_app().await;
+    let game_id = create_game(&app, 1).await;
+    let players = add_players(&app, &game_id, 4).await;
+
+    let (status, game) = get(&app, &format!("/api/v1/game/{game_id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(game["status"], "lobby");
+    assert_eq!(game["settings"]["num_imposters"], 1);
+    assert_eq!(game["players"].as_array().unwrap().len(), 4);
+
+    let (status, round) = post_empty(&app, &rounds(&game_id)).await;
+    assert_eq!(status, StatusCode::CREATED, "{round}");
+    assert_eq!(round["round_number"], 1);
+    assert_eq!(round["phase"], "answering");
+    assert!(
+        round["assignment"].is_null(),
+        "public view must not leak assignments"
+    );
+
+    let (_, game) = get(&app, &format!("/api/v1/game/{game_id}")).await;
+    assert_eq!(game["status"], "in_progress");
+
+    // Exactly one imposter; everyone else shares one prompt.
+    let mut imposter = None;
+    let mut prompts = Vec::new();
+    for player in &players {
+        let a = assignment(&app, &game_id, player).await;
+        if a["is_imposter"] == true {
+            assert!(a["prompt"].is_null());
+            assert!(
+                imposter.replace(player.clone()).is_none(),
+                "more than one imposter"
+            );
+        } else {
+            prompts.push(a["prompt"].as_str().unwrap().to_string());
+        }
+    }
+    let imposter = imposter.expect("no imposter chosen");
+    assert_eq!(prompts.len(), 3);
+    assert!(prompts.iter().all(|p| p == &prompts[0]));
+
+    let (status, view) = post_empty(&app, &format!("{}/current/voting", rounds(&game_id))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(view["phase"], "voting");
+
+    // Everyone accuses the imposter; the imposter accuses someone else.
+    let scapegoat = players.iter().find(|p| **p != imposter).unwrap();
+    for (i, player) in players.iter().enumerate() {
+        let target = if *player == imposter {
+            scapegoat
+        } else {
+            &imposter
+        };
+        let (status, view) = vote(&app, &game_id, player, target).await;
+        assert_eq!(status, StatusCode::OK, "{view}");
+        assert_eq!(view["votes_cast"], i as i64 + 1);
+        if i < players.len() - 1 {
+            assert_eq!(view["phase"], "voting");
+            assert!(view["result"].is_null());
+        } else {
+            assert_eq!(view["phase"], "revealed", "last vote should auto-reveal");
+        }
+    }
+
+    let (_, view) = get(&app, &format!("{}/current", rounds(&game_id))).await;
+    let result = &view["result"];
+    assert_eq!(result["imposter_ids"], json!([imposter]));
+    assert_eq!(result["most_voted"], json!([imposter]));
+    assert_eq!(result["imposters_caught"], true);
+    assert_eq!(result["prompt"], prompts[0].as_str());
+    assert_eq!(result["tally"][0]["votes"], 3);
+    assert_eq!(result["votes"].as_array().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn multiple_imposters_need_enough_players() {
+    let app = test_app().await;
+    let game_id = create_game(&app, 2).await;
+    let mut players = add_players(&app, &game_id, 3).await;
+
+    let (status, body) = post_empty(&app, &rounds(&game_id)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    players.push(add_player(&app, &game_id, "late").await);
+    let (status, _) = post_empty(&app, &rounds(&game_id)).await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let mut imposters = 0;
+    for player in &players {
+        if assignment(&app, &game_id, player).await["is_imposter"] == true {
+            imposters += 1;
+        }
+    }
+    assert_eq!(imposters, 2);
+}
+
+#[tokio::test]
+async fn rejects_invalid_game_requests() {
+    let app = test_app().await;
+
+    let (status, _) = post(&app, "/api/v1/game", json!({ "game_type": "chess" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (status, _) = post(&app, "/api/v1/game", json!({ "game_type": "imposter" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (status, body) = post(
+        &app,
+        "/api/v1/game",
+        json!({ "game_type": "imposter", "num_imposters": 0 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["error"].as_str().unwrap().contains("num_imposters"));
+
+    let (status, _) = get(&app, "/api/v1/game/does-not-exist").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn player_validation() {
+    let app = test_app().await;
+    let game_id = create_game(&app, 1).await;
+
+    let (status, _) = post(
+        &app,
+        "/api/v1/player",
+        json!({ "game_id": game_id, "name": "  " }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = post(
+        &app,
+        "/api/v1/player",
+        json!({ "game_id": "nope", "name": "Ann" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    add_player(&app, &game_id, "Ann").await;
+    let (status, _) = post(
+        &app,
+        "/api/v1/player",
+        json!({ "game_id": game_id, "name": "Ann" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // The same name is fine in a different game.
+    let other_game = create_game(&app, 1).await;
+    add_player(&app, &other_game, "Ann").await;
+
+    add_players(&app, &game_id, 3).await;
+    let (status, players) = get(&app, &format!("/api/v1/game/{game_id}/players")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(players.as_array().unwrap().len(), 4);
+
+    post_empty(&app, &rounds(&game_id)).await;
+    let (status, _) = post(
+        &app,
+        "/api/v1/player",
+        json!({ "game_id": game_id, "name": "Late" }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "joining after the game started"
+    );
+}
+
+#[tokio::test]
+async fn vote_validation() {
+    let app = test_app().await;
+    let game_id = create_game(&app, 1).await;
+    let players = add_players(&app, &game_id, 4).await;
+    let other_game = create_game(&app, 1).await;
+    let outsider = add_player(&app, &other_game, "outsider").await;
+
+    let (status, _) = vote(&app, &game_id, &players[0], &players[1]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "no round yet");
+
+    post_empty(&app, &rounds(&game_id)).await;
+    let (status, _) = vote(&app, &game_id, &players[0], &players[1]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "still answering");
+
+    post_empty(&app, &format!("{}/current/voting", rounds(&game_id))).await;
+    let (status, _) = post_empty(&app, &format!("{}/current/voting", rounds(&game_id))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "voting already started");
+
+    let (status, _) = vote(&app, &game_id, &players[0], &players[0]).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "self vote");
+    let (status, _) = vote(&app, &game_id, &players[0], &outsider).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "target from another game");
+    let (status, _) = vote(&app, &game_id, &players[0], "nobody").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Changing a vote replaces it rather than adding a second one.
+    vote(&app, &game_id, &players[0], &players[1]).await;
+    let (status, view) = vote(&app, &game_id, &players[0], &players[2]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(view["votes_cast"], 1);
+
+    let (status, _) = get(
+        &app,
+        &format!("{}/current?player_id={outsider}", rounds(&game_id)),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "outsider cannot see this game's assignment"
+    );
+}
+
+#[tokio::test]
+async fn forced_reveal_then_next_round() {
+    let app = test_app().await;
+    let game_id = create_game(&app, 1).await;
+    let players = add_players(&app, &game_id, 4).await;
+
+    post_empty(&app, &rounds(&game_id)).await;
+    let (status, _) = post_empty(&app, &rounds(&game_id)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "round 1 still in progress");
+
+    let (status, _) = post_empty(&app, &format!("{}/current/reveal", rounds(&game_id))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "cannot reveal before voting");
+
+    post_empty(&app, &format!("{}/current/voting", rounds(&game_id))).await;
+    vote(&app, &game_id, &players[0], &players[1]).await;
+    vote(&app, &game_id, &players[2], &players[3]).await;
+    let (status, view) = post_empty(&app, &format!("{}/current/reveal", rounds(&game_id))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(view["phase"], "revealed");
+    assert_eq!(
+        view["result"]["imposters_caught"], false,
+        "a tie never catches"
+    );
+    let first_prompt = view["result"]["prompt"].clone();
+
+    let (status, round) = post_empty(&app, &rounds(&game_id)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(round["round_number"], 2);
+
+    let (status, round1) = get(&app, &format!("{}/1", rounds(&game_id))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(round1["result"]["prompt"], first_prompt);
+
+    let (status, round2) = get(&app, &format!("{}/2", rounds(&game_id))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        round2["result"].is_null(),
+        "unrevealed round must not leak its result"
+    );
+
+    let mut second_prompt = Value::Null;
+    for p in &players {
+        let a = assignment(&app, &game_id, p).await;
+        if a["is_imposter"] == false {
+            second_prompt = a["prompt"].clone();
+        }
+    }
+    assert_ne!(second_prompt, first_prompt, "prompts should not repeat");
+
+    let (status, _) = get(&app, &format!("{}/99", rounds(&game_id))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn ended_game_rejects_actions() {
+    let app = test_app().await;
+    let game_id = create_game(&app, 1).await;
+    add_players(&app, &game_id, 4).await;
+
+    let (status, game) = post_empty(&app, &format!("/api/v1/game/{game_id}/end")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(game["status"], "finished");
+
+    let (status, _) = post_empty(&app, &format!("/api/v1/game/{game_id}/end")).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = post_empty(&app, &rounds(&game_id)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn next_json(socket: &mut Socket) -> Value {
+    let message = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next())
+        .await
+        .expect("timed out waiting for ws message")
+        .expect("socket closed")
+        .expect("ws error");
+    serde_json::from_str(message.to_text().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn websocket_receives_personalized_events() {
+    let app = test_app().await;
+    let game_id = create_game(&app, 1).await;
+    let players = add_players(&app, &game_id, 4).await;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_app = app.clone();
+    tokio::spawn(async move { axum::serve(listener, server_app).await.unwrap() });
+
+    let url = format!(
+        "ws://{addr}/api/v1/game/{game_id}/ws?player_id={}",
+        players[0]
+    );
+    let (mut socket, _) = tokio_tungstenite::connect_async(url)
+        .await
+        .expect("ws connect");
+
+    let snapshot = next_json(&mut socket).await;
+    assert_eq!(snapshot["type"], "snapshot");
+    assert_eq!(snapshot["game"]["id"], game_id.as_str());
+    assert!(snapshot["round"].is_null());
+
+    post_empty(&app, &rounds(&game_id)).await;
+    let started = next_json(&mut socket).await;
+    assert_eq!(started["type"], "round_started");
+    assert_eq!(started["round_number"], 1);
+    let expected = assignment(&app, &game_id, &players[0]).await;
+    assert_eq!(started["assignment"], expected);
+
+    post_empty(&app, &format!("{}/current/voting", rounds(&game_id))).await;
+    assert_eq!(next_json(&mut socket).await["type"], "voting_started");
+
+    vote(&app, &game_id, &players[1], &players[2]).await;
+    let cast = next_json(&mut socket).await;
+    assert_eq!(cast["type"], "vote_cast");
+    assert_eq!(cast["votes"], 1);
+    assert_eq!(cast["total"], 4);
+
+    post_empty(&app, &format!("{}/current/reveal", rounds(&game_id))).await;
+    let revealed = next_json(&mut socket).await;
+    assert_eq!(revealed["type"], "round_revealed");
+    assert_eq!(revealed["result"]["round_number"], 1);
+
+    post_empty(&app, &format!("/api/v1/game/{game_id}/end")).await;
+    assert_eq!(next_json(&mut socket).await["type"], "game_ended");
+
+    // An unknown player is rejected before the upgrade.
+    let bad = format!("ws://{addr}/api/v1/game/{game_id}/ws?player_id=nobody");
+    assert!(tokio_tungstenite::connect_async(bad).await.is_err());
+}
