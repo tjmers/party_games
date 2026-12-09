@@ -4,6 +4,7 @@ pub mod games;
 pub mod hub;
 pub mod routes;
 pub mod state;
+pub mod ws;
 
 use axum::Router;
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
