@@ -1,0 +1,94 @@
+# Party Games API
+
+A Rust ([axum](https://github.com/tokio-rs/axum) + SQLite) backend for in-person party games. Every game shares a `games` table, and each game type has its own tables.
+
+The only game type so far is **imposter**. Each round, the server secretly picks `num_imposters` players to be imposters. Everyone else sees the same yes/no prompt. Players answer at the same time in person with a thumbs up or down, then vote on who they think an imposter is.
+
+## Running
+
+```sh
+cargo run                       # listens on 0.0.0.0:3000, database in ./party_games.db
+cargo test                      # unit + integration tests (in-memory SQLite)
+```
+
+| Env var        | Default                            |
+|----------------|------------------------------------|
+| `DATABASE_URL` | `sqlite://party_games.db?mode=rwc` |
+| `BIND_ADDR`    | `0.0.0.0:3000`                     |
+| `RUST_LOG`     | `party_games=info,tower_http=info` |
+
+Migrations in `migrations/` run on startup.
+
+## API
+
+Every path is under `/api/v1`. Errors return `{"error": "..."}` with a 4xx/5xx status. A malformed JSON body returns 422.
+
+### Games and players
+
+| Method | Path | Body | Notes |
+|---|---|---|---|
+| `POST` | `/game` | `{"game_type": "imposter", "num_imposters": 1}` | 201. Returns the game with `settings` and `players` |
+| `GET` | `/game/{game_id}` | | Game, settings and players |
+| `POST` | `/game/{game_id}/end` | | Marks the game `finished` |
+| `POST` | `/player` | `{"game_id": "...", "name": "Ann"}` | 201. Only allowed while the game is in `lobby`. Names are unique within a game |
+| `GET` | `/game/{game_id}/players` | | |
+
+Game `status` is `lobby`, then `in_progress` (once the first round starts), then `finished`.
+
+### Imposter rounds (`/game/{game_id}/imposter`)
+
+A round moves through the phases `answering`, then `voting`, then `revealed`.
+
+| Method | Path | Body | Notes |
+|---|---|---|---|
+| `POST` | `/rounds` | | Starts the next round. Needs at least `num_imposters + 2` players, and the previous round must be revealed |
+| `GET` | `/rounds/current?player_id=` | | Current round. With `player_id`, the response includes that player's `assignment` |
+| `POST` | `/rounds/current/voting` | | Ends in-person answering and opens voting |
+| `POST` | `/rounds/current/votes` | `{"voter_id": "...", "target_id": "..."}` | Players can change their vote. The round reveals automatically once everyone has voted |
+| `POST` | `/rounds/current/reveal` | | Reveals before everyone has voted |
+| `GET` | `/rounds/{round_number}?player_id=` | | Any past round |
+
+Round view:
+
+```json
+{
+  "round_number": 1,
+  "phase": "revealed",
+  "votes_cast": 4,
+  "total_players": 4,
+  "assignment": { "player_id": "...", "is_imposter": false, "prompt": "Can you swim?" },
+  "result": {
+    "round_number": 1,
+    "prompt": "Can you swim?",
+    "imposter_ids": ["..."],
+    "votes": [{ "voter_id": "...", "target_id": "..." }],
+    "tally": [{ "player_id": "...", "votes": 3 }],
+    "most_voted": ["..."],
+    "imposters_caught": true
+  }
+}
+```
+
+`assignment` is `null` unless you pass `player_id`. Imposters get `"prompt": null`. `result` is `null` until the round is revealed. `imposters_caught` is true only when exactly one player got the most votes and that player is an imposter. A tie counts as not caught.
+
+### WebSocket: `GET /game/{game_id}/ws?player_id=`
+
+The socket is server-to-client only. All actions go through REST. On connect, the server sends a `snapshot`, then events as they happen:
+
+| `type` | Fields |
+|---|---|
+| `snapshot` | `game`, `round` (a round view that includes this player's assignment) |
+| `player_joined` | `player` |
+| `round_started` | `round_number`, plus `assignment` when connected with `player_id` |
+| `voting_started` | `round_number` |
+| `vote_cast` | `round_number`, `votes`, `total` |
+| `round_revealed` | `result` |
+| `game_ended` | The socket closes after this |
+
+There's no authentication. Anyone who knows a `player_id` can see that player's assignment and vote as them.
+
+## Adding a game type
+
+1. Add a migration with the new type's tables.
+2. Add a variant to `GameType`, `CreateGameRequest` and `GameSettings` in `src/games/mod.rs`, and handle it in the `match` arms there.
+3. Create `src/games/<name>/` with its models and router, and nest the router in `src/routes/mod.rs`.
