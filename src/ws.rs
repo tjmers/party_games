@@ -1,9 +1,12 @@
-//! `GET /api/v1/game/{game_id}/ws?player_id=...`
+//! Server-to-client WebSockets. Both kinds get a `snapshot` message on
+//! connect, then every [`GameEvent`] for the game.
 //!
-//! Server-to-client only. On connect the socket gets a `snapshot` message,
-//! then every [`GameEvent`] for the game. When a `player_id` is given,
-//! `round_started` events (and the snapshot) include that player's secret
-//! assignment: their prompt, or that they are an imposter.
+//! - `GET /api/v1/game/{game_id}/ws?player_id=...`: when a `player_id` is
+//!   given, `round_started` events (and the snapshot) include that player's
+//!   secret assignment: their prompt, or that they are an imposter.
+//! - `GET /api/v1/game/{game_id}/imposter/tv`: a shared screen. Never gets
+//!   secrets. Its snapshot lists who has voted, and every phase change is
+//!   followed by a `phase_changed` message.
 
 use axum::{
     extract::{
@@ -18,7 +21,10 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::{
     error::AppResult,
-    games::{self, GameStatus, GameType, imposter},
+    games::{
+        self, GameStatus, GameType,
+        imposter::{self, Phase},
+    },
     hub::GameEvent,
     state::AppState,
 };
@@ -26,6 +32,22 @@ use crate::{
 #[derive(Debug, Deserialize)]
 pub struct WsQuery {
     pub player_id: Option<String>,
+}
+
+/// Who is on the other end of a socket.
+#[derive(Debug, Clone)]
+enum Viewer {
+    Player(Option<String>),
+    Tv,
+}
+
+impl Viewer {
+    fn player_id(&self) -> Option<&str> {
+        match self {
+            Viewer::Player(player_id) => player_id.as_deref(),
+            Viewer::Tv => None,
+        }
+    }
 }
 
 pub async fn handler(
@@ -42,14 +64,28 @@ pub async fn handler(
     }
     drop(conn);
 
-    Ok(ws.on_upgrade(move |socket| run(socket, state, game_id, query.player_id)))
+    let viewer = Viewer::Player(query.player_id);
+    Ok(ws.on_upgrade(move |socket| run(socket, state, game_id, viewer)))
 }
 
-async fn run(mut socket: WebSocket, state: AppState, game_id: String, player_id: Option<String>) {
+/// `GET /api/v1/game/{game_id}/imposter/tv`
+pub async fn tv_handler(
+    ws: WebSocketUpgrade,
+    State(state): State<AppState>,
+    Path(game_id): Path<String>,
+) -> AppResult<Response> {
+    let mut conn = state.pool.acquire().await?;
+    imposter::routes::load_game(&mut conn, &game_id).await?;
+    drop(conn);
+
+    Ok(ws.on_upgrade(move |socket| run(socket, state, game_id, Viewer::Tv)))
+}
+
+async fn run(mut socket: WebSocket, state: AppState, game_id: String, viewer: Viewer) {
     // Subscribe before taking the snapshot so no event can slip in between.
     let mut events = state.hub.subscribe(&game_id);
 
-    let finished = match send_snapshot(&mut socket, &state, &game_id, player_id.as_deref()).await {
+    let finished = match send_snapshot(&mut socket, &state, &game_id, &viewer).await {
         Ok(finished) => finished,
         Err(()) => {
             state.hub.cleanup(&game_id);
@@ -58,7 +94,7 @@ async fn run(mut socket: WebSocket, state: AppState, game_id: String, player_id:
     };
 
     if !finished {
-        loop {
+        'outer: loop {
             tokio::select! {
                 incoming = socket.recv() => match incoming {
                     // Clients don't send commands; pings are answered automatically.
@@ -67,15 +103,18 @@ async fn run(mut socket: WebSocket, state: AppState, game_id: String, player_id:
                 },
                 event = events.recv() => match event {
                     Ok(event) => {
-                        let ended = matches!(event, GameEvent::GameEnded);
-                        let message = personalize(&state, &game_id, player_id.as_deref(), &event).await;
-                        if send_json(&mut socket, &message).await.is_err() || ended {
+                        for message in personalize(&state, &game_id, &viewer, &event).await {
+                            if send_json(&mut socket, &message).await.is_err() {
+                                break 'outer;
+                            }
+                        }
+                        if matches!(event, GameEvent::GameEnded) {
                             break;
                         }
                     }
                     Err(RecvError::Lagged(skipped)) => {
                         tracing::warn!(game_id, skipped, "websocket lagged; resending snapshot");
-                        if send_snapshot(&mut socket, &state, &game_id, player_id.as_deref()).await.is_err() {
+                        if send_snapshot(&mut socket, &state, &game_id, &viewer).await.is_err() {
                             break;
                         }
                     }
@@ -102,9 +141,9 @@ async fn send_snapshot(
     socket: &mut WebSocket,
     state: &AppState,
     game_id: &str,
-    player_id: Option<&str>,
+    viewer: &Viewer,
 ) -> Result<bool, ()> {
-    let snapshot = match build_snapshot(state, game_id, player_id).await {
+    let snapshot = match build_snapshot(state, game_id, viewer).await {
         Ok(snapshot) => snapshot,
         Err(e) => {
             tracing::error!(game_id, error = %e, "failed to build websocket snapshot");
@@ -117,43 +156,78 @@ async fn send_snapshot(
     Ok(finished)
 }
 
-async fn build_snapshot(
-    state: &AppState,
-    game_id: &str,
-    player_id: Option<&str>,
-) -> AppResult<Value> {
+async fn build_snapshot(state: &AppState, game_id: &str, viewer: &Viewer) -> AppResult<Value> {
     let mut conn = state.pool.acquire().await?;
     let game = games::fetch_game_detail(&mut conn, game_id).await?;
-    let round = match game.game.game_type {
+    let (round, voter_ids) = match game.game.game_type {
         GameType::Imposter => match imposter::current_round(&mut conn, game_id).await? {
-            Some(round) => Some(imposter::round_view(&mut conn, &round, player_id).await?),
-            None => None,
+            Some(round) => {
+                let view = imposter::round_view(&mut conn, &round, viewer.player_id()).await?;
+                let voter_ids = match viewer {
+                    Viewer::Tv => imposter::voter_ids(&mut conn, &round.id).await?,
+                    Viewer::Player(_) => Vec::new(),
+                };
+                (Some(view), voter_ids)
+            }
+            None => (None, Vec::new()),
         },
     };
-    Ok(json!({ "type": "snapshot", "game": game, "round": round }))
+    Ok(match viewer {
+        Viewer::Player(_) => json!({ "type": "snapshot", "game": game, "round": round }),
+        Viewer::Tv => json!({
+            "type": "snapshot",
+            "viewer": "tv",
+            "game": game,
+            "round": round,
+            "voter_ids": voter_ids,
+        }),
+    })
 }
 
-/// Turn a broadcast event into the message for one socket, adding the
-/// player's private assignment to `round_started`.
+/// Turn a broadcast event into the messages for one socket: a player's
+/// private assignment is added to `round_started`, and a TV gets a
+/// `phase_changed` after each event that moves the round to a new phase.
 async fn personalize(
     state: &AppState,
     game_id: &str,
-    player_id: Option<&str>,
+    viewer: &Viewer,
     event: &GameEvent,
-) -> Value {
-    if let (GameEvent::RoundStarted { round_number }, Some(player_id)) = (event, player_id) {
+) -> Vec<Value> {
+    if let (GameEvent::RoundStarted { round_number }, Some(player_id)) = (event, viewer.player_id())
+    {
         match round_assignment(state, game_id, *round_number, player_id).await {
             Ok(assignment) => {
-                return json!({
+                return vec![json!({
                     "type": "round_started",
                     "round_number": round_number,
                     "assignment": assignment,
-                });
+                })];
             }
             Err(e) => tracing::error!(game_id, player_id, error = %e, "failed to load assignment"),
         }
     }
-    serde_json::to_value(event).expect("game events always serialize")
+
+    let mut messages = vec![serde_json::to_value(event).expect("game events always serialize")];
+    if let Viewer::Tv = viewer
+        && let Some((round_number, phase)) = phase_change(event)
+    {
+        messages.push(json!({
+            "type": "phase_changed",
+            "round_number": round_number,
+            "phase": phase,
+        }));
+    }
+    messages
+}
+
+/// The phase a round is in right after `event`, for events that change it.
+fn phase_change(event: &GameEvent) -> Option<(i64, Phase)> {
+    match event {
+        GameEvent::RoundStarted { round_number } => Some((*round_number, Phase::Answering)),
+        GameEvent::VotingStarted { round_number } => Some((*round_number, Phase::Voting)),
+        GameEvent::RoundRevealed { result } => Some((result.round_number, Phase::Revealed)),
+        _ => None,
+    }
 }
 
 async fn round_assignment(

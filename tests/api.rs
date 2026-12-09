@@ -438,6 +438,7 @@ async fn websocket_receives_personalized_events() {
     vote(&app, &game_id, &players[1], &players[2]).await;
     let cast = next_json(&mut socket).await;
     assert_eq!(cast["type"], "vote_cast");
+    assert_eq!(cast["voter_id"], players[1].as_str());
     assert_eq!(cast["votes"], 1);
     assert_eq!(cast["total"], 4);
 
@@ -452,4 +453,123 @@ async fn websocket_receives_personalized_events() {
     // An unknown player is rejected before the upgrade.
     let bad = format!("ws://{addr}/api/v1/game/{game_id}/ws?player_id=nobody");
     assert!(tokio_tungstenite::connect_async(bad).await.is_err());
+}
+
+async fn serve(app: &Router) -> std::net::SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_app = app.clone();
+    tokio::spawn(async move { axum::serve(listener, server_app).await.unwrap() });
+    addr
+}
+
+async fn connect_tv(addr: std::net::SocketAddr, game_id: &str) -> Socket {
+    let url = format!("ws://{addr}/api/v1/game/{game_id}/imposter/tv");
+    tokio_tungstenite::connect_async(url)
+        .await
+        .expect("tv ws connect")
+        .0
+}
+
+async fn expect_phase(socket: &mut Socket, round_number: i64, phase: &str) {
+    let message = next_json(socket).await;
+    assert_eq!(message["type"], "phase_changed", "{message}");
+    assert_eq!(message["round_number"], round_number);
+    assert_eq!(message["phase"], phase);
+}
+
+#[tokio::test]
+async fn tv_websocket_streams_round() {
+    let app = test_app().await;
+    let game_id = create_game(&app, 1).await;
+    let addr = serve(&app).await;
+    let mut tv = connect_tv(addr, &game_id).await;
+
+    let snapshot = next_json(&mut tv).await;
+    assert_eq!(snapshot["type"], "snapshot");
+    assert_eq!(snapshot["viewer"], "tv");
+    assert_eq!(snapshot["game"]["id"], game_id.as_str());
+    assert!(snapshot["round"].is_null());
+    assert_eq!(snapshot["voter_ids"], json!([]));
+
+    let mut players = Vec::new();
+    for i in 0..4 {
+        players.push(add_player(&app, &game_id, &format!("player{i}")).await);
+        let joined = next_json(&mut tv).await;
+        assert_eq!(joined["type"], "player_joined");
+        assert_eq!(joined["player"]["id"], players[i].as_str());
+    }
+
+    post_empty(&app, &rounds(&game_id)).await;
+    let started = next_json(&mut tv).await;
+    assert_eq!(started["type"], "round_started");
+    assert_eq!(started["round_number"], 1);
+    assert!(started.get("assignment").is_none(), "{started}");
+    expect_phase(&mut tv, 1, "answering").await;
+
+    post_empty(&app, &format!("{}/current/voting", rounds(&game_id))).await;
+    assert_eq!(next_json(&mut tv).await["type"], "voting_started");
+    expect_phase(&mut tv, 1, "voting").await;
+
+    for (i, voter) in players.iter().enumerate() {
+        let target = &players[(i + 1) % players.len()];
+        vote(&app, &game_id, voter, target).await;
+        let cast = next_json(&mut tv).await;
+        assert_eq!(cast["type"], "vote_cast");
+        assert_eq!(cast["voter_id"], voter.as_str());
+        assert!(cast.get("target_id").is_none(), "{cast}");
+        assert_eq!(cast["votes"], i as i64 + 1);
+    }
+    // The last vote reveals the round automatically.
+    let revealed = next_json(&mut tv).await;
+    assert_eq!(revealed["type"], "round_revealed");
+    assert_eq!(revealed["result"]["round_number"], 1);
+    expect_phase(&mut tv, 1, "revealed").await;
+
+    post_empty(&app, &format!("/api/v1/game/{game_id}/end")).await;
+    assert_eq!(next_json(&mut tv).await["type"], "game_ended");
+    let closed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            match tv.next().await {
+                None | Some(Err(_)) => break,
+                Some(Ok(message)) if message.is_close() => break,
+                Some(Ok(_)) => {}
+            }
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "tv socket did not close after game_ended");
+}
+
+#[tokio::test]
+async fn tv_snapshot_lists_voters() {
+    let app = test_app().await;
+    let game_id = create_game(&app, 1).await;
+    let players = add_players(&app, &game_id, 4).await;
+    post_empty(&app, &rounds(&game_id)).await;
+    post_empty(&app, &format!("{}/current/voting", rounds(&game_id))).await;
+    vote(&app, &game_id, &players[2], &players[0]).await;
+    vote(&app, &game_id, &players[1], &players[0]).await;
+
+    let addr = serve(&app).await;
+    let mut tv = connect_tv(addr, &game_id).await;
+    let snapshot = next_json(&mut tv).await;
+    assert_eq!(snapshot["round"]["phase"], "voting");
+    assert!(snapshot["round"]["assignment"].is_null());
+    let mut expected = vec![players[1].clone(), players[2].clone()];
+    expected.sort();
+    assert_eq!(snapshot["voter_ids"], json!(expected));
+}
+
+#[tokio::test]
+async fn tv_websocket_rejects_unknown_game() {
+    let app = test_app().await;
+    let addr = serve(&app).await;
+    let url = format!("ws://{addr}/api/v1/game/nope/imposter/tv");
+    match tokio_tungstenite::connect_async(url).await {
+        Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
+            assert_eq!(response.status(), StatusCode::NOT_FOUND)
+        }
+        other => panic!("expected an HTTP 404, got {other:?}"),
+    }
 }

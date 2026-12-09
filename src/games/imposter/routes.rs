@@ -27,6 +27,7 @@ pub fn router() -> Router<AppState> {
         .route("/rounds/current/votes", post(cast_vote))
         .route("/rounds/current/reveal", post(reveal))
         .route("/rounds/{round_number}", get(get_round))
+        .route("/tv", get(crate::ws::tv_handler))
 }
 
 #[derive(Debug, Deserialize)]
@@ -40,7 +41,7 @@ pub struct VoteRequest {
     pub target_id: String,
 }
 
-async fn load_game(
+pub(crate) async fn load_game(
     conn: &mut SqliteConnection,
     game_id: &str,
 ) -> AppResult<(Game, ImposterSettings)> {
@@ -155,6 +156,7 @@ async fn cast_vote(
         &game_id,
         GameEvent::VoteCast {
             round_number: view.round_number,
+            voter_id: body.voter_id,
             votes: view.votes_cast,
             total: view.total_players,
         },

@@ -28,6 +28,8 @@ pub enum GameEvent {
     },
     VoteCast {
         round_number: i64,
+        /// Who voted (never whom they voted for).
+        voter_id: String,
         votes: i64,
         total: i64,
     },

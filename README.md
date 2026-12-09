@@ -81,9 +81,16 @@ The socket is server-to-client only. All actions go through REST. On connect, th
 | `player_joined` | `player` |
 | `round_started` | `round_number`, plus `assignment` when connected with `player_id` |
 | `voting_started` | `round_number` |
-| `vote_cast` | `round_number`, `votes`, `total` |
+| `vote_cast` | `round_number`, `voter_id` (who voted, not whom they voted for), `votes`, `total` |
 | `round_revealed` | `result` |
 | `game_ended` | The socket closes after this |
+
+### TV WebSocket: `GET /game/{game_id}/imposter/tv`
+
+For a shared screen. Never carries secrets: no assignments, and imposters and the prompt only appear in `round_revealed`. Returns 404 for an unknown game and 400 if the game isn't an imposter game. The socket gets the same events as above, with two differences:
+
+- The `snapshot` has `"viewer": "tv"` and `voter_ids`, the players who have voted in the current round (`[]` when there's no round).
+- After `round_started`, `voting_started` and `round_revealed`, the server also sends `{ "type": "phase_changed", "round_number": 1, "phase": "answering" | "voting" | "revealed" }`.
 
 There's no authentication. Anyone who knows a `player_id` can see that player's assignment and vote as them.
 

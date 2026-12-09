@@ -194,6 +194,16 @@ async fn imposter_ids(conn: &mut SqliteConnection, round_id: &str) -> AppResult<
     .await?)
 }
 
+/// Players who have voted this round, in a stable order. Not whom they voted for.
+pub async fn voter_ids(conn: &mut SqliteConnection, round_id: &str) -> AppResult<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT voter_id FROM imposter_votes WHERE round_id = ? ORDER BY voter_id",
+    )
+    .bind(round_id)
+    .fetch_all(conn)
+    .await?)
+}
+
 async fn prompt_text(conn: &mut SqliteConnection, prompt_id: i64) -> AppResult<String> {
     Ok(
         sqlx::query_scalar("SELECT text FROM imposter_prompts WHERE id = ?")
