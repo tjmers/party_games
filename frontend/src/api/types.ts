@@ -28,6 +28,7 @@ export interface GameDetail {
   game_type: GameType;
   status: GameStatus;
   created_at: string;
+  max_players: number;
   settings: ImposterSettings;
   players: Player[];
 }

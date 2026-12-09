@@ -47,6 +47,15 @@ export default function Join() {
       </Centered>
     );
 
+  if (game.players.length >= game.max_players)
+    return (
+      <Centered>
+        <h1>Lobby full</h1>
+        <p className="muted">This game has reached its {game.max_players}-player limit.</p>
+        <Link to="/">Back home</Link>
+      </Centered>
+    );
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     run("join", async () => {

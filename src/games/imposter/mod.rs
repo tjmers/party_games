@@ -34,6 +34,7 @@ use crate::{
 };
 
 pub const MAX_IMPOSTERS: u32 = 10;
+pub const MAX_PLAYERS: i64 = 32;
 pub const MAX_ROUNDS: u32 = 50;
 /// The minimum number of non-imposters a round needs.
 pub const MIN_CREWMATES: usize = 2;

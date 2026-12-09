@@ -143,12 +143,13 @@ function Lobby({ game, onStart, starting }: { game: GameDetail; onStart: () => v
   const joinUrl = `${location.origin}/join/${encodeURIComponent(game.id)}`;
   const needed = minPlayers(game);
   const missing = Math.max(0, needed - game.players.length);
+  const full = game.players.length >= game.max_players;
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 
   return (
     <div className="lobby">
       <section className="join-panel">
-        <h1>Scan to join</h1>
+        <h1>{full ? "Lobby full" : "Scan to join"}</h1>
         <div className="qr">
           <QRCodeSVG value={joinUrl} size={280} marginSize={2} />
         </div>
@@ -161,7 +162,7 @@ function Lobby({ game, onStart, starting }: { game: GameDetail; onStart: () => v
         )}
       </section>
       <section className="players-panel">
-        <h2>Players ({game.players.length})</h2>
+        <h2>Players ({game.players.length}/{game.max_players})</h2>
         {game.players.length === 0 ? (
           <p className="muted">Waiting for players…</p>
         ) : (

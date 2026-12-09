@@ -9,6 +9,7 @@ const game: GameDetail = {
   game_type: "imposter",
   status: "lobby",
   created_at: "",
+  max_players: 32,
   settings: { num_imposters: 1, num_rounds: 3, read_seconds: 20, vote_seconds: 30, results_seconds: 15 },
   players: [player("a"), player("b"), player("c")],
 };

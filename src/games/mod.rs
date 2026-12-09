@@ -19,6 +19,14 @@ pub enum GameType {
     Imposter,
 }
 
+impl GameType {
+    pub fn max_players(self) -> i64 {
+        match self {
+            Self::Imposter => imposter::MAX_PLAYERS,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(rename_all = "snake_case")]
@@ -73,6 +81,7 @@ pub enum GameSettings {
 pub struct GameDetail {
     #[serde(flatten)]
     pub game: Game,
+    pub max_players: i64,
     pub settings: GameSettings,
     pub players: Vec<Player>,
 }
@@ -157,6 +166,7 @@ pub async fn fetch_game_detail(
     let settings = fetch_settings(conn, &game).await?;
     let players = list_players(conn, game_id).await?;
     Ok(GameDetail {
+        max_players: game.game_type.max_players(),
         game,
         settings,
         players,

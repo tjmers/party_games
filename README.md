@@ -70,8 +70,8 @@ There's no authentication. Anyone who knows a `player_id` can see that player's 
 | Method | Path | Body | Notes |
 |---|---|---|---|
 | `POST` | `/game` | `{"game_type": "imposter", "num_imposters": 1, "num_rounds": 5, "read_seconds": 20, "vote_seconds": 30, "results_seconds": 15}` | 201. Returns the game with `settings` and `players`. `num_imposters` is 1–10, `num_rounds` is 1–50. The `*_seconds` timers are 3–300 and optional (defaults shown) |
-| `GET` | `/game/{game_id}` | | Game, settings and players |
-| `POST` | `/player` | `{"game_id": "...", "name": "Ann"}` | 201. Only allowed while the game is in `lobby`. Names are unique within a game |
+| `GET` | `/game/{game_id}` | | Game, settings, players and `max_players` |
+| `POST` | `/player` | `{"game_id": "...", "name": "Ann"}` | 201. Names are unique within a game. Returns 409 if the lobby is closed or full. Imposter lobbies hold up to 32 players |
 | `GET` | `/game/{game_id}/players` | | |
 
 Game `status` is `lobby`, then `in_progress` (once the first round starts), then `finished` (automatically, once round `num_rounds` is revealed).

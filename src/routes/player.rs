@@ -44,6 +44,17 @@ pub async fn create_player(
         ));
     }
 
+    let max_players = game.game_type.max_players();
+    let player_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM players WHERE game_id = ?")
+        .bind(&game.id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if player_count >= max_players {
+        return Err(AppError::conflict(format!(
+            "This game is full ({max_players} players maximum)."
+        )));
+    }
+
     let player_id = uuid::Uuid::new_v4().to_string();
     sqlx::query("INSERT INTO players (id, game_id, name) VALUES (?, ?, ?)")
         .bind(&player_id)

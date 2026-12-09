@@ -174,6 +174,45 @@ async fn start_voting(app: &Router, game_id: &str, players: &[String]) -> Value 
 }
 
 #[tokio::test]
+async fn imposter_lobby_caps_players_at_32() {
+    let app = test_app().await;
+    let game_id = create_game(&app, 1).await;
+    add_players(&app, &game_id, 31).await;
+
+    let first = post(
+        &app,
+        "/api/v1/player",
+        json!({ "game_id": game_id, "name": "Taylor" }),
+    );
+    let second = post(
+        &app,
+        "/api/v1/player",
+        json!({ "game_id": game_id, "name": "Jordan" }),
+    );
+    let (first, second) = tokio::join!(first, second);
+    let (joined, rejected) = if first.0 == StatusCode::CREATED {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(joined.0, StatusCode::CREATED, "{}", joined.1);
+    assert_eq!(rejected.0, StatusCode::CONFLICT);
+    assert_eq!(
+        rejected.1["error"],
+        "This game is full (32 players maximum)."
+    );
+
+    let (status, game) = get(&app, &format!("/api/v1/game/{game_id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(game["max_players"], 32);
+    assert_eq!(game["players"].as_array().unwrap().len(), 32);
+
+    let (status, round) = post_empty(&app, &rounds(&game_id)).await;
+    assert_eq!(status, StatusCode::CREATED, "{round}");
+    assert_eq!(round["total_players"], 32);
+}
+
+#[tokio::test]
 async fn full_round_flow() {
     let app = test_app().await;
     let game_id = create_game(&app, 1).await;
