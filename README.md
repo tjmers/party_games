@@ -86,7 +86,16 @@ There's no authentication. Anyone who knows a `player_id` can see that player's 
 | `GET` | `/game/{game_id}` | | Game, settings, players and `max_players` |
 | `POST` | `/player` | `{"game_id": "...", "name": "Ann"}` | 201. Names are unique within a game. Returns 409 if the lobby is closed or full. Imposter lobbies hold up to 32 players |
 | `GET` | `/game/{game_id}/players` | | |
+| `DELETE` | `/game/{game_id}/players/{name}` | | Kicks a player by name and returns them. URL-encode the name (`Ann%20Lee`). 404 if there's no such player, 409 once the game has finished. Not used by the frontend; see [Kicking a player](#kicking-a-player) |
 | `GET` | `/imposter/modes` | | Every mode: `[{"id": "raise_hand", "name": "Raise your hand", "enabled_by_default": true}, ...]`. Ids are `raise_hand`, `point`, `fingers`, `object` and `emote` |
+
+#### Kicking a player
+
+```sh
+curl -X DELETE http://localhost:6767/api/v1/game/$GAME_ID/players/Ann%20Lee
+```
+
+The player's row is deleted along with everything tied to it in every round: whether they were an imposter, whether they were ready, the votes they cast, and the votes cast for them. Those voters can vote again. Past results change to match. If the current round was only waiting on the kicked player, it moves on: a mode is picked at random when they were choosing, the countdown starts when everyone left is ready, and the round is revealed when everyone left has voted. A game left with fewer than `num_imposters + 2` players can't start another round. The kicked player's phone goes back to the join page. In the lobby they can join again.
 
 Game `status` is `lobby`, then `in_progress` (once the first round starts), then `finished` (automatically, once round `num_rounds` is revealed).
 
@@ -151,6 +160,7 @@ The socket is server-to-client only. All actions go through REST. On connect, th
 |---|---|
 | `snapshot` | `game`, `round` (a round view that includes this player's assignment) |
 | `player_joined` | `player` |
+| `player_removed` | `player`, plus the current round's `round_number` (`null` before the first round), `ready_ids`, `voter_ids` (who submitted) and `total` after the removal. A kicked player's own socket closes after this |
 | `round_started` | `round_number`, `phase` (`choosing`, or `answering` in a single-mode game), `chooser_id`, `mode`, `deadline` (end of choosing or reading), plus `assignment` when connected with `player_id` and the round has a mode |
 | `mode_chosen` | `round_number`, `mode`, `deadline` (end of reading), plus `assignment` when connected with `player_id` |
 | `player_ready` | `round_number`, `player_id`, `ready`, `total` |
