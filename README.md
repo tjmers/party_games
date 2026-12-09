@@ -16,8 +16,34 @@ cargo test                      # unit + integration tests (in-memory SQLite)
 | `DATABASE_URL` | `sqlite://party_games.db?mode=rwc` |
 | `BIND_ADDR`    | `0.0.0.0:6767`                     |
 | `RUST_LOG`     | `party_games=info,tower_http=info` |
+| `STATIC_DIR`   | `frontend/dist`                    |
 
 Migrations in `migrations/` run on startup.
+
+## Frontend
+
+A React + Vite + TypeScript app lives in `frontend/`. Open `/` on a TV or laptop to host a game. The TV shows a QR code, and players scan it to join on their phones.
+
+```sh
+cd frontend
+npm install
+npm run build     # writes frontend/dist, which `cargo run` then serves on :6767
+npm test          # reducer unit tests (vitest)
+npm run dev       # dev server on :5173, proxying /api (REST + WebSockets) to :6767
+```
+
+When `frontend/dist` exists, the server serves it, falling back to `index.html` for client-side routes. Set `STATIC_DIR` to serve the build from somewhere else. Unknown `/api/...` paths still return a JSON 404.
+
+Pages:
+
+| Path | Who | |
+|---|---|---|
+| `/` | host | Create a game or paste a join link |
+| `/tv/{game_id}` | shared screen | Lobby with a QR code, live vote progress and the reveal. Uses the TV socket, so it never shows secrets |
+| `/join/{game_id}` | phone | Enter a name |
+| `/play/{game_id}` | phone | Hold-to-reveal question, voting and results. Each phone keeps its `player_id` in localStorage, so a reload resumes |
+
+For phones to reach the game, open the TV page at the machine's LAN address (e.g. `http://192.168.1.20:6767`), not `localhost`. The QR code is built from the page's own URL.
 
 ## API
 
