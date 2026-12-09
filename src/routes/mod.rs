@@ -2,9 +2,11 @@ mod game;
 mod player;
 
 use axum::{
-    Router,
+    Json, Router,
+    http::StatusCode,
     routing::{get, post},
 };
+use serde_json::json;
 
 use crate::{games::imposter, state::AppState, ws};
 
@@ -16,7 +18,10 @@ pub fn router() -> Router<AppState> {
         .route("/game/{game_id}/players", get(player::list_players))
         .route("/game/{game_id}/ws", get(ws::handler))
         .route("/player", post(player::create_player))
-        .nest("/game/{game_id}/imposter", imposter::routes::router());
+        .nest("/game/{game_id}/imposter", imposter::routes::router())
+        // Keep unknown API paths as JSON 404s rather than falling through
+        // to the frontend's index.html.
+        .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not found" }))) });
 
     Router::new()
         .route("/health", get(|| async { "ok" }))

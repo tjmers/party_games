@@ -1,4 +1,8 @@
+use std::path::PathBuf;
+
+use axum::Router;
 use party_games::{AppState, app, db};
+use tower_http::services::{ServeDir, ServeFile};
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 #[tokio::main]
@@ -19,10 +23,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(&bind_addr).await?;
     tracing::info!("listening on {}", listener.local_addr()?);
 
-    axum::serve(listener, app(AppState::new(pool)))
+    let router = with_frontend(app(AppState::new(pool)));
+    axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())
+}
+
+/// Serve the built frontend from `STATIC_DIR` (default `frontend/dist`), with
+/// `index.html` as the fallback so client-side routes load the app.
+fn with_frontend(router: Router) -> Router {
+    let dir = PathBuf::from(std::env::var("STATIC_DIR").unwrap_or_else(|_| "frontend/dist".into()));
+    let index = dir.join("index.html");
+    if !index.is_file() {
+        tracing::warn!(
+            "no frontend at {}; build it with `cd frontend && npm run build`",
+            dir.display()
+        );
+        return router;
+    }
+    tracing::info!("serving frontend from {}", dir.display());
+    router.fallback_service(ServeDir::new(&dir).fallback(ServeFile::new(index)))
 }
 
 async fn shutdown_signal() {
