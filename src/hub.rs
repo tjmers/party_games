@@ -28,6 +28,17 @@ pub enum GameEvent {
     PlayerJoined {
         player: Player,
     },
+    /// A player was kicked. The counts are the current round's after
+    /// removing them (their ready and votes, and votes cast for them, are
+    /// gone), with `round_number` `None` before the first round.
+    PlayerRemoved {
+        player: Player,
+        round_number: Option<i64>,
+        ready_ids: Vec<String>,
+        /// Who has submitted a vote (never whom they voted for).
+        voter_ids: Vec<String>,
+        total: i64,
+    },
     /// A round started: in `choosing` while `chooser_id` picks the mode,
     /// or straight in `answering` when the game has only one mode.
     RoundStarted {

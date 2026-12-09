@@ -115,6 +115,13 @@ async fn run(mut socket: WebSocket, state: AppState, game_id: String, viewer: Vi
                         if matches!(event, GameEvent::GameEnded) {
                             break;
                         }
+                        // A kicked player's socket closes. Reconnecting fails, so
+                        // their phone sends them back to the join page.
+                        if let GameEvent::PlayerRemoved { player, .. } = &event
+                            && viewer.player_id() == Some(player.id.as_str())
+                        {
+                            break;
+                        }
                     }
                     Err(RecvError::Lagged(skipped)) => {
                         tracing::warn!(game_id, skipped, "websocket lagged; resending snapshot");

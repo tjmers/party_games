@@ -122,6 +122,22 @@ pub async fn fetch_player(conn: &mut SqliteConnection, player_id: &str) -> AppRe
         .ok_or_else(|| AppError::not_found(format!("player {player_id} not found")))
 }
 
+/// Find a player in a game by name. Names are unique within a game.
+pub async fn fetch_player_by_name(
+    conn: &mut SqliteConnection,
+    game_id: &str,
+    name: &str,
+) -> AppResult<Player> {
+    sqlx::query_as::<_, Player>(
+        "SELECT id, game_id, name, created_at FROM players WHERE game_id = ? AND name = ?",
+    )
+    .bind(game_id)
+    .bind(name)
+    .fetch_optional(conn)
+    .await?
+    .ok_or_else(|| AppError::not_found(format!("no player named '{name}' in game {game_id}")))
+}
+
 /// Fetch a player and check that they belong to `game_id`.
 pub async fn fetch_player_in_game(
     conn: &mut SqliteConnection,

@@ -1000,6 +1000,58 @@ pub async fn reveal(
     Ok((round, change))
 }
 
+/// Remove a player from the game. Their rows in every round go with them:
+/// whether they were an imposter, whether they were ready, the votes they
+/// cast and the votes cast for them (those voters can vote again).
+///
+/// If the current round was only waiting on them, it moves on: a mode is
+/// picked at random when they were choosing, the countdown starts when
+/// everyone left is ready, and the round is revealed when everyone left has
+/// voted. Returns the current round, and what changed if it moved on.
+pub async fn remove_player(
+    conn: &mut SqliteConnection,
+    game_id: &str,
+    player_id: &str,
+    settings: &ImposterSettings,
+    timing: &Timing,
+    now: i64,
+) -> AppResult<Option<(Round, Option<Change>)>> {
+    sqlx::query("DELETE FROM players WHERE id = ? AND game_id = ?")
+        .bind(player_id)
+        .bind(game_id)
+        .execute(&mut *conn)
+        .await?;
+
+    let Some(mut round) = current_round(conn, game_id).await? else {
+        return Ok(None);
+    };
+    let players = count_players(conn, game_id).await?;
+    let change = match round.phase {
+        // The chooser's row was deleted, so `chooser_id` is now NULL.
+        Phase::Choosing
+            if round.chooser_id.is_none() && players as usize >= settings.min_players() =>
+        {
+            let mode = *logic::pick_one(&mut rand::rng(), &settings.modes)
+                .ok_or_else(|| AppError::conflict("the game has no modes enabled"))?;
+            begin_answering(conn, &mut round, settings, mode, timing, now).await?;
+            Some(Change::ModeChosen)
+        }
+        Phase::Answering
+            if is_reading(&round)
+                && players > 0
+                && ready_ids(conn, &round.id).await?.len() as i64 >= players =>
+        {
+            start_countdown(conn, &mut round, timing, now).await?;
+            Some(Change::CountdownStarted)
+        }
+        Phase::Voting if players > 0 && count_votes(conn, &round.id).await? >= players => {
+            Some(reveal_round(conn, &mut round, settings, timing, now).await?)
+        }
+        _ => None,
+    };
+    Ok(Some((round, change)))
+}
+
 /// Apply whatever the current round's deadline calls for, if it has passed:
 /// pick a mode at random, start the countdown, open voting, reveal, or start the next round.
 /// Returns the round that changed (a new one after `RoundStarted`).

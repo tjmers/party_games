@@ -1064,3 +1064,133 @@ async fn mode_is_picked_at_random_when_choosing_runs_out() {
     let view = wait_for_phase(&app, &game_id, "answering").await;
     assert_eq!(view["mode"], mode.as_str());
 }
+
+fn kick_uri(game_id: &str, name: &str) -> String {
+    format!("/api/v1/game/{game_id}/players/{name}")
+}
+
+#[tokio::test]
+async fn kicks_a_player_from_the_lobby() {
+    let app = test_app().await;
+    let game_id = create_game(&app, 1).await;
+    let ann = add_player(&app, &game_id, "Ann Lee").await;
+    add_player(&app, &game_id, "Bob").await;
+
+    let (status, player) = call(&app, Method::DELETE, &kick_uri(&game_id, "Ann%20Lee"), None).await;
+    assert_eq!(status, StatusCode::OK, "{player}");
+    assert_eq!(player["id"], ann);
+    assert_eq!(player["name"], "Ann Lee");
+
+    let (_, players) = get(&app, &format!("/api/v1/game/{game_id}/players")).await;
+    assert_eq!(players.as_array().unwrap().len(), 1);
+    assert_eq!(players[0]["name"], "Bob");
+
+    let (status, _) = call(&app, Method::DELETE, &kick_uri(&game_id, "Ann%20Lee"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(&app, Method::DELETE, &kick_uri("nope", "Bob"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // The name is free again.
+    add_player(&app, &game_id, "Ann Lee").await;
+}
+
+#[tokio::test]
+async fn kicking_the_last_unready_player_starts_the_countdown() {
+    let app = test_app().await;
+    let game_id = create_game(&app, 1).await;
+    let players = add_players(&app, &game_id, 4).await;
+    let (status, _) = post_empty(&app, &rounds(&game_id)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    for player in &players[..3] {
+        ready(&app, &game_id, player).await;
+    }
+
+    let (status, _) = call(&app, Method::DELETE, &kick_uri(&game_id, "player3"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let view = wait_for_phase(&app, &game_id, "voting").await;
+    assert_eq!(view["total_players"], 3);
+}
+
+#[tokio::test]
+async fn kicking_a_player_during_voting() {
+    let app = test_app().await;
+    let game_id = create_game(&app, 1).await;
+    let players = add_players(&app, &game_id, 5).await;
+    post_empty(&app, &rounds(&game_id)).await;
+    start_voting(&app, &game_id, &players).await;
+
+    // player0 votes for player4, who is then kicked: that vote is gone.
+    vote(&app, &game_id, &players[0], &players[4]).await;
+    vote(&app, &game_id, &players[1], &players[0]).await;
+    vote(&app, &game_id, &players[2], &players[0]).await;
+    let (status, _) = call(&app, Method::DELETE, &kick_uri(&game_id, "player4"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, view) = get(&app, &format!("{}/current", rounds(&game_id))).await;
+    assert_eq!(view["phase"], "voting");
+    assert_eq!(view["votes_cast"], 2);
+    assert_eq!(view["total_players"], 4);
+
+    // player0 can vote again, then kicking the last voter reveals the round.
+    let (status, _) = vote(&app, &game_id, &players[0], &players[1]).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&app, Method::DELETE, &kick_uri(&game_id, "player3"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, view) = get(&app, &format!("{}/current", rounds(&game_id))).await;
+    assert_eq!(view["phase"], "revealed");
+    assert_eq!(view["result"]["votes"].as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn kicking_the_chooser_picks_a_mode() {
+    let app = test_app().await;
+    let game_id = create_game_with(
+        &app,
+        json!({ "game_type": "imposter", "num_imposters": 1, "num_rounds": 3,
+                "modes": ["point", "fingers"] }),
+    )
+    .await;
+    let players = add_players(&app, &game_id, 4).await;
+    let (_, round) = post_empty(&app, &rounds(&game_id)).await;
+    let chooser = round["chooser_id"].as_str().unwrap();
+    let index = players.iter().position(|p| p == chooser).unwrap();
+
+    let (status, _) = call(
+        &app,
+        Method::DELETE,
+        &kick_uri(&game_id, &format!("player{index}")),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, view) = get(&app, &format!("{}/current", rounds(&game_id))).await;
+    assert_eq!(view["phase"], "answering");
+    assert!(view["mode"] == "point" || view["mode"] == "fingers");
+    assert!(view["chooser_id"].is_null());
+}
+
+#[tokio::test]
+async fn kicked_player_socket_closes() {
+    let app = test_app().await;
+    let game_id = create_game(&app, 1).await;
+    let ann = add_player(&app, &game_id, "Ann").await;
+    let addr = serve(&app).await;
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!(
+        "ws://{addr}/api/v1/game/{game_id}/ws?player_id={ann}"
+    ))
+    .await
+    .unwrap();
+    assert_eq!(next_json(&mut socket).await["type"], "snapshot");
+
+    call(&app, Method::DELETE, &kick_uri(&game_id, "Ann"), None).await;
+    let event = next_json(&mut socket).await;
+    assert_eq!(event["type"], "player_removed");
+    assert_eq!(event["player"]["id"], ann);
+    assert_eq!(event["total"], 0);
+    let rest = tokio::time::timeout(std::time::Duration::from_secs(2), socket.next())
+        .await
+        .expect("socket closes");
+    assert!(matches!(
+        rest,
+        None | Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) | Some(Err(_))
+    ));
+}

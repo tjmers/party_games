@@ -4,7 +4,7 @@ mod player;
 use axum::{
     Json, Router,
     http::StatusCode,
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use serde_json::json;
 
@@ -15,6 +15,10 @@ pub fn router() -> Router<AppState> {
         .route("/game", post(game::create_game))
         .route("/game/{game_id}", get(game::get_game))
         .route("/game/{game_id}/players", get(player::list_players))
+        .route(
+            "/game/{game_id}/players/{name}",
+            delete(player::remove_player),
+        )
         .route("/game/{game_id}/ws", get(ws::handler))
         .route("/player", post(player::create_player))
         .route("/imposter/modes", get(imposter::routes::list_modes))
