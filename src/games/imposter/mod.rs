@@ -4,7 +4,8 @@
 //! Everyone else is shown the same yes/no prompt. Players answer in person
 //! (thumbs up/down), then vote on who they think an imposter is.
 //!
-//! A round moves through `answering` -> `voting` -> `revealed`.
+//! A round moves through `answering` -> `voting` -> `revealed`. The game
+//! runs for `num_rounds` rounds and finishes when the last one is revealed.
 
 pub mod logic;
 pub mod routes;
@@ -19,12 +20,14 @@ use crate::{
 };
 
 pub const MAX_IMPOSTERS: u32 = 10;
+pub const MAX_ROUNDS: u32 = 50;
 /// The minimum number of non-imposters a round needs.
 pub const MIN_CREWMATES: usize = 2;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, sqlx::FromRow)]
 pub struct ImposterSettings {
     pub num_imposters: u32,
+    pub num_rounds: u32,
 }
 
 impl ImposterSettings {
@@ -34,7 +37,17 @@ impl ImposterSettings {
                 "num_imposters must be between 1 and {MAX_IMPOSTERS}"
             )));
         }
+        if !(1..=MAX_ROUNDS).contains(&self.num_rounds) {
+            return Err(AppError::bad_request(format!(
+                "num_rounds must be between 1 and {MAX_ROUNDS}"
+            )));
+        }
         Ok(())
+    }
+
+    /// Whether `round` is the game's final round.
+    pub fn is_last_round(&self, round: &Round) -> bool {
+        round.round_number >= i64::from(self.num_rounds)
     }
 
     /// The fewest players needed to start a round.
@@ -109,9 +122,10 @@ pub async fn insert_settings(
     settings: &ImposterSettings,
 ) -> AppResult<()> {
     settings.validate()?;
-    sqlx::query("INSERT INTO imposter_games (game_id, num_imposters) VALUES (?, ?)")
+    sqlx::query("INSERT INTO imposter_games (game_id, num_imposters, num_rounds) VALUES (?, ?, ?)")
         .bind(game_id)
         .bind(settings.num_imposters)
+        .bind(settings.num_rounds)
         .execute(conn)
         .await?;
     Ok(())
@@ -122,7 +136,7 @@ pub async fn fetch_settings(
     game_id: &str,
 ) -> AppResult<ImposterSettings> {
     sqlx::query_as::<_, ImposterSettings>(
-        "SELECT num_imposters FROM imposter_games WHERE game_id = ?",
+        "SELECT num_imposters, num_rounds FROM imposter_games WHERE game_id = ?",
     )
     .bind(game_id)
     .fetch_optional(conn)
@@ -306,6 +320,14 @@ pub async fn start_round(
         return Err(AppError::conflict(format!(
             "round {} is still in progress",
             round.round_number
+        )));
+    }
+    if let Some(round) = &previous
+        && settings.is_last_round(round)
+    {
+        return Err(AppError::conflict(format!(
+            "all {} rounds have been played",
+            settings.num_rounds
         )));
     }
 

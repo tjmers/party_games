@@ -6,7 +6,7 @@ import { Button, Centered, ConnectionDot, ErrorToast, Loading } from "../../comp
 import { useAction } from "../../hooks/useAction";
 import { useImposterGame } from "../../hooks/useImposterGame";
 import { ResultPanel } from "./Result";
-import { minPlayers } from "./state";
+import { isLastRound, minPlayers, roundLabel } from "./state";
 
 /** The shared screen. Uses the TV socket, which never carries secrets. */
 export default function TvScreen() {
@@ -30,20 +30,26 @@ export default function TvScreen() {
   let body;
   if (finished) {
     body = (
-      <Centered>
+      <div className="stack center">
         <h1 className="huge">Game over</h1>
+        {round?.result && (
+          <>
+            <p className="label">{roundLabel(game, round.round_number)} results</p>
+            <ResultPanel game={game} result={round.result} />
+          </>
+        )}
         <p className="muted">Thanks for playing!</p>
         <Link className="btn btn-primary btn-lg" to="/">
           New game
         </Link>
-      </Centered>
+      </div>
     );
   } else if (!round) {
     body = <Lobby game={game} onStart={act("start", () => api.startRound(gameId))} starting={pending === "start"} />;
   } else if (round.phase === "answering") {
     body = (
       <Centered>
-        <p className="label">Round {round.round_number}</p>
+        <p className="label">{roundLabel(game, round.round_number)}</p>
         <h1 className="huge">Check your phone</h1>
         <p className="lead">
           Read your question, then on the count of three everyone answer with a{" "}
@@ -57,7 +63,7 @@ export default function TvScreen() {
   } else if (round.phase === "voting") {
     body = (
       <div className="stack center">
-        <p className="label">Round {round.round_number}</p>
+        <p className="label">{roundLabel(game, round.round_number)}</p>
         <h1 className="huge">Who's the imposter?</h1>
         <p className="lead">Vote on your phone</p>
         <ul className="player-grid">
@@ -82,20 +88,13 @@ export default function TvScreen() {
   } else {
     body = (
       <div className="stack center">
-        <p className="label">Round {round.round_number} results</p>
+        <p className="label">{roundLabel(game, round.round_number)} results</p>
         {round.result && <ResultPanel game={game} result={round.result} />}
-        <div className="row center">
+        {!isLastRound(game, round.round_number) && (
           <Button size="lg" onClick={act("start", () => api.startRound(gameId))} pending={pending === "start"}>
             Next round
           </Button>
-          <Button
-            variant="danger"
-            onClick={() => confirm("End the game for everyone?") && run("end", () => api.endGame(gameId))}
-            pending={pending === "end"}
-          >
-            End game
-          </Button>
-        </div>
+        )}
       </div>
     );
   }
@@ -105,7 +104,7 @@ export default function TvScreen() {
       <header className="topbar">
         <span className="logo small">Imposter</span>
         <span className="muted small">
-          {game.players.length} players · {game.settings.num_imposters} imposter{game.settings.num_imposters > 1 ? "s" : ""}
+          {game.players.length} players · {game.settings.num_imposters} imposter{game.settings.num_imposters > 1 ? "s" : ""} · {game.settings.num_rounds} round{game.settings.num_rounds > 1 ? "s" : ""}
         </span>
         {!finished && <ConnectionDot connected={connected} />}
       </header>

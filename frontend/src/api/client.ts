@@ -34,11 +34,13 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 const imposter = (gameId: string) => `/game/${encodeURIComponent(gameId)}/imposter`;
 
 export const api = {
-  createImposterGame: (numImposters: number) =>
-    request<GameDetail>("POST", "/game", { game_type: "imposter", num_imposters: numImposters }),
+  createImposterGame: (numImposters: number, numRounds: number) =>
+    request<GameDetail>("POST", "/game", {
+      game_type: "imposter",
+      num_imposters: numImposters,
+      num_rounds: numRounds,
+    }),
   getGame: (gameId: string) => request<GameDetail>("GET", `/game/${encodeURIComponent(gameId)}`),
-  endGame: (gameId: string) =>
-    request<GameDetail>("POST", `/game/${encodeURIComponent(gameId)}/end`),
   joinGame: (gameId: string, name: string) =>
     request<Player>("POST", "/player", { game_id: gameId, name }),
 

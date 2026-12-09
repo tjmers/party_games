@@ -53,13 +53,12 @@ Every path is under `/api/v1`. Errors return `{"error": "..."}` with a 4xx/5xx s
 
 | Method | Path | Body | Notes |
 |---|---|---|---|
-| `POST` | `/game` | `{"game_type": "imposter", "num_imposters": 1}` | 201. Returns the game with `settings` and `players` |
+| `POST` | `/game` | `{"game_type": "imposter", "num_imposters": 1, "num_rounds": 5}` | 201. Returns the game with `settings` and `players`. `num_imposters` is 1–10, `num_rounds` is 1–50 |
 | `GET` | `/game/{game_id}` | | Game, settings and players |
-| `POST` | `/game/{game_id}/end` | | Marks the game `finished` |
 | `POST` | `/player` | `{"game_id": "...", "name": "Ann"}` | 201. Only allowed while the game is in `lobby`. Names are unique within a game |
 | `GET` | `/game/{game_id}/players` | | |
 
-Game `status` is `lobby`, then `in_progress` (once the first round starts), then `finished`.
+Game `status` is `lobby`, then `in_progress` (once the first round starts), then `finished` (automatically, once round `num_rounds` is revealed).
 
 ### Imposter rounds (`/game/{game_id}/imposter`)
 
@@ -67,7 +66,7 @@ A round moves through the phases `answering`, then `voting`, then `revealed`.
 
 | Method | Path | Body | Notes |
 |---|---|---|---|
-| `POST` | `/rounds` | | Starts the next round. Needs at least `num_imposters + 2` players, and the previous round must be revealed |
+| `POST` | `/rounds` | | Starts the next round. Needs at least `num_imposters + 2` players, and the previous round must be revealed. Returns 409 once all `num_rounds` rounds have been played |
 | `GET` | `/rounds/current?player_id=` | | Current round. With `player_id`, the response includes that player's `assignment` |
 | `POST` | `/rounds/current/voting` | | Ends in-person answering and opens voting |
 | `POST` | `/rounds/current/votes` | `{"voter_id": "...", "target_id": "..."}` | Players can change their vote. The round reveals automatically once everyone has voted |
@@ -109,7 +108,7 @@ The socket is server-to-client only. All actions go through REST. On connect, th
 | `voting_started` | `round_number` |
 | `vote_cast` | `round_number`, `voter_id` (who voted, not whom they voted for), `votes`, `total` |
 | `round_revealed` | `result` |
-| `game_ended` | The socket closes after this |
+| `game_ended` | Sent right after the final round's `round_revealed`. The socket closes after this |
 
 ### TV WebSocket: `GET /game/{game_id}/imposter/tv`
 

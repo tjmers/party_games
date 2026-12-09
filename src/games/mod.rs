@@ -46,7 +46,7 @@ pub struct Player {
 
 /// Body of `POST /api/v1/game`. The `game_type` field selects the variant and
 /// the remaining fields are that game's settings, e.g.
-/// `{"game_type": "imposter", "num_imposters": 2}`.
+/// `{"game_type": "imposter", "num_imposters": 2, "num_rounds": 5}`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "game_type", rename_all = "snake_case")]
 pub enum CreateGameRequest {
@@ -83,6 +83,16 @@ pub async fn fetch_game(conn: &mut SqliteConnection, game_id: &str) -> AppResult
         .fetch_optional(conn)
         .await?
         .ok_or_else(|| AppError::not_found(format!("game {game_id} not found")))
+}
+
+/// Mark a game finished. Returns false if it already was.
+pub async fn finish(conn: &mut SqliteConnection, game_id: &str) -> AppResult<bool> {
+    let result =
+        sqlx::query("UPDATE games SET status = 'finished' WHERE id = ? AND status != 'finished'")
+            .bind(game_id)
+            .execute(conn)
+            .await?;
+    Ok(result.rows_affected() > 0)
 }
 
 pub async fn list_players(conn: &mut SqliteConnection, game_id: &str) -> AppResult<Vec<Player>> {

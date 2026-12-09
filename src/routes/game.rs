@@ -6,9 +6,8 @@ use axum::{
 
 use crate::{
     db::BEGIN_WRITE,
-    error::{AppError, AppResult},
-    games::{self, CreateGameRequest, GameDetail, GameStatus},
-    hub::GameEvent,
+    error::AppResult,
+    games::{self, CreateGameRequest, GameDetail},
     state::AppState,
 };
 
@@ -40,26 +39,4 @@ pub async fn get_game(
 ) -> AppResult<Json<GameDetail>> {
     let mut conn = state.pool.acquire().await?;
     Ok(Json(games::fetch_game_detail(&mut conn, &game_id).await?))
-}
-
-/// `POST /api/v1/game/{game_id}/end`
-pub async fn end_game(
-    State(state): State<AppState>,
-    Path(game_id): Path<String>,
-) -> AppResult<Json<GameDetail>> {
-    let mut tx = state.pool.begin_with(BEGIN_WRITE).await?;
-    let game = games::fetch_game(&mut tx, &game_id).await?;
-    if game.status == GameStatus::Finished {
-        return Err(AppError::conflict("game has already finished"));
-    }
-    sqlx::query("UPDATE games SET status = 'finished' WHERE id = ?")
-        .bind(&game_id)
-        .execute(&mut *tx)
-        .await?;
-    let detail = games::fetch_game_detail(&mut tx, &game_id).await?;
-    tx.commit().await?;
-
-    state.hub.publish(&game_id, GameEvent::GameEnded);
-    state.hub.close(&game_id);
-    Ok(Json(detail))
 }

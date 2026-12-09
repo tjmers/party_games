@@ -10,7 +10,7 @@ use axum::{
 use serde::Deserialize;
 use sqlx::SqliteConnection;
 
-use super::{ImposterSettings, Phase, RoundView};
+use super::{ImposterSettings, Phase, Round, RoundView};
 use crate::{
     db::BEGIN_WRITE,
     error::{AppError, AppResult},
@@ -62,8 +62,22 @@ fn ensure_active(game: &Game) -> AppResult<()> {
     Ok(())
 }
 
-/// Publish the events that follow a round reaching the revealed phase.
-fn publish_reveal(state: &AppState, game_id: &str, view: &RoundView) {
+/// If `round` has just been revealed and it was the last one, finish the
+/// game. Returns whether the game finished. Run inside the write transaction.
+async fn finish_if_last_round(
+    conn: &mut SqliteConnection,
+    settings: &ImposterSettings,
+    round: &Round,
+) -> AppResult<bool> {
+    if round.phase == Phase::Revealed && settings.is_last_round(round) {
+        return games::finish(conn, &round.game_id).await;
+    }
+    Ok(false)
+}
+
+/// Publish the events that follow a round reaching the revealed phase, and
+/// end the game (closing its sockets) if that was the final round.
+fn publish_reveal(state: &AppState, game_id: &str, view: &RoundView, game_finished: bool) {
     if let Some(result) = &view.result {
         state.hub.publish(
             game_id,
@@ -71,6 +85,10 @@ fn publish_reveal(state: &AppState, game_id: &str, view: &RoundView) {
                 result: result.clone(),
             },
         );
+    }
+    if game_finished {
+        state.hub.publish(game_id, GameEvent::GameEnded);
+        state.hub.close(game_id);
     }
 }
 
@@ -146,10 +164,11 @@ async fn cast_vote(
     Json(body): Json<VoteRequest>,
 ) -> AppResult<Json<RoundView>> {
     let mut tx = state.pool.begin_with(BEGIN_WRITE).await?;
-    let (game, _) = load_game(&mut tx, &game_id).await?;
+    let (game, settings) = load_game(&mut tx, &game_id).await?;
     ensure_active(&game)?;
     let round = super::cast_vote(&mut tx, &game_id, &body.voter_id, &body.target_id).await?;
     let view = super::round_view(&mut tx, &round, None).await?;
+    let game_finished = finish_if_last_round(&mut tx, &settings, &round).await?;
     tx.commit().await?;
 
     state.hub.publish(
@@ -162,7 +181,7 @@ async fn cast_vote(
         },
     );
     if view.phase == Phase::Revealed {
-        publish_reveal(&state, &game_id, &view);
+        publish_reveal(&state, &game_id, &view, game_finished);
     }
     Ok(Json(view))
 }
@@ -172,12 +191,13 @@ async fn reveal(
     Path(game_id): Path<String>,
 ) -> AppResult<Json<RoundView>> {
     let mut tx = state.pool.begin_with(BEGIN_WRITE).await?;
-    let (game, _) = load_game(&mut tx, &game_id).await?;
+    let (game, settings) = load_game(&mut tx, &game_id).await?;
     ensure_active(&game)?;
     let round = super::reveal(&mut tx, &game_id).await?;
     let view = super::round_view(&mut tx, &round, None).await?;
+    let game_finished = finish_if_last_round(&mut tx, &settings, &round).await?;
     tx.commit().await?;
 
-    publish_reveal(&state, &game_id, &view);
+    publish_reveal(&state, &game_id, &view, game_finished);
     Ok(Json(view))
 }

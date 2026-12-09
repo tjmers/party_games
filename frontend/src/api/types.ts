@@ -13,6 +13,8 @@ export interface Player {
 
 export interface ImposterSettings {
   num_imposters: number;
+  /** The game finishes automatically once this many rounds are revealed. */
+  num_rounds: number;
 }
 
 export interface GameDetail {

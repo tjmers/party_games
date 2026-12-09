@@ -6,16 +6,18 @@ import { useAction } from "../hooks/useAction";
 import { parseGameId } from "../lib/session";
 
 const MAX_IMPOSTERS = 10;
+const MAX_ROUNDS = 50;
 
 export default function Home() {
   const navigate = useNavigate();
   const [imposters, setImposters] = useState(1);
+  const [rounds, setRounds] = useState(5);
   const [code, setCode] = useState("");
   const { run, pending, error, clearError } = useAction();
 
   const host = () =>
     run("host", async () => {
-      const game = await api.createImposterGame(imposters);
+      const game = await api.createImposterGame(imposters, rounds);
       navigate(`/tv/${game.id}`);
     });
 
@@ -45,6 +47,16 @@ export default function Home() {
           </Button>
           <strong className="stepper-value">{imposters}</strong>
           <Button variant="secondary" onClick={() => setImposters((n) => Math.min(MAX_IMPOSTERS, n + 1))} disabled={imposters >= MAX_IMPOSTERS} aria-label="More imposters">
+            +
+          </Button>
+        </div>
+        <div className="stepper" aria-label="Number of rounds">
+          <span>Rounds</span>
+          <Button variant="secondary" onClick={() => setRounds((n) => Math.max(1, n - 1))} disabled={rounds <= 1} aria-label="Fewer rounds">
+            −
+          </Button>
+          <strong className="stepper-value">{rounds}</strong>
+          <Button variant="secondary" onClick={() => setRounds((n) => Math.min(MAX_ROUNDS, n + 1))} disabled={rounds >= MAX_ROUNDS} aria-label="More rounds">
             +
           </Button>
         </div>

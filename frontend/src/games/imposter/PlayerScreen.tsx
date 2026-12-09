@@ -7,7 +7,7 @@ import { useAction } from "../../hooks/useAction";
 import { useImposterGame } from "../../hooks/useImposterGame";
 import { session } from "../../lib/session";
 import { ResultPanel } from "./Result";
-import { minPlayers } from "./state";
+import { isLastRound, minPlayers, roundLabel } from "./state";
 
 const UNKNOWN_PLAYER = "unknown-player";
 
@@ -41,13 +41,15 @@ export default function PlayerScreen() {
   let body;
   if (game.status === "finished") {
     body = (
-      <Centered>
-        <h1>Game over</h1>
-        <p className="muted">Thanks for playing!</p>
+      <div className="stack">
+        <h1 className="center">Game over</h1>
+        {round?.result && <MyOutcome gameId={gameId} round={round} playerId={playerId} />}
+        {round?.result && <ResultPanel game={game} result={round.result} compact />}
+        <p className="muted center">Thanks for playing!</p>
         <Link className="btn btn-primary btn-lg" to="/">
           Home
         </Link>
-      </Centered>
+      </div>
     );
   } else if (!round) {
     const missing = Math.max(0, minPlayers(game) - game.players.length);
@@ -70,7 +72,7 @@ export default function PlayerScreen() {
   } else if (round.phase === "answering") {
     body = (
       <div className="stack">
-        <p className="label">Round {round.round_number}</p>
+        <p className="label">{roundLabel(game, round.round_number)}</p>
         {round.assignment ? <SecretCard assignment={round.assignment} /> : <Loading label="Getting your question…" />}
         <p className="muted small center">
           On the count of three, everyone answers with 👍 or 👎.
@@ -96,9 +98,11 @@ export default function PlayerScreen() {
       <div className="stack">
         {round.result && <MyOutcome gameId={gameId} round={round} playerId={playerId} />}
         {round.result && <ResultPanel game={game} result={round.result} compact />}
-        <Button size="lg" onClick={act("start", () => api.startRound(gameId))} pending={pending === "start"}>
-          Next round
-        </Button>
+        {!isLastRound(game, round.round_number) && (
+          <Button size="lg" onClick={act("start", () => api.startRound(gameId))} pending={pending === "start"}>
+            Next round
+          </Button>
+        )}
       </div>
     );
   }
@@ -178,7 +182,7 @@ function Voting({
 
   return (
     <div className="stack">
-      <p className="label">Round {round.round_number}</p>
+      <p className="label">{roundLabel(game, round.round_number)}</p>
       <h2>Who's the imposter?</h2>
       <p className="muted small">{vote ? "Tap someone else to change your vote." : "Tap a player to vote."}</p>
       <ul className="vote-list">

@@ -95,6 +95,16 @@ export function minPlayers(game: GameDetail): number {
   return game.settings.num_imposters + 2;
 }
 
+/** "Round 2 of 5". */
+export function roundLabel(game: GameDetail, roundNumber: number): string {
+  return `Round ${roundNumber} of ${game.settings.num_rounds}`;
+}
+
+/** Whether `roundNumber` is the game's final round. */
+export function isLastRound(game: GameDetail, roundNumber: number): boolean {
+  return roundNumber >= game.settings.num_rounds;
+}
+
 export function playerName(game: GameDetail | null, id: string): string {
   return game?.players.find((p) => p.id === id)?.name ?? "?";
 }

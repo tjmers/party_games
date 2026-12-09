@@ -9,7 +9,7 @@ const game: GameDetail = {
   game_type: "imposter",
   status: "lobby",
   created_at: "",
-  settings: { num_imposters: 1 },
+  settings: { num_imposters: 1, num_rounds: 3 },
   players: [player("a"), player("b"), player("c")],
 };
 

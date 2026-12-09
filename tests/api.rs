@@ -50,10 +50,14 @@ async fn post_empty(app: &Router, uri: &str) -> (StatusCode, Value) {
 }
 
 async fn create_game(app: &Router, num_imposters: u32) -> String {
+    create_game_with_rounds(app, num_imposters, 5).await
+}
+
+async fn create_game_with_rounds(app: &Router, num_imposters: u32, num_rounds: u32) -> String {
     let (status, game) = post(
         app,
         "/api/v1/game",
-        json!({ "game_type": "imposter", "num_imposters": num_imposters }),
+        json!({ "game_type": "imposter", "num_imposters": num_imposters, "num_rounds": num_rounds }),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{game}");
@@ -112,6 +116,7 @@ async fn full_round_flow() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(game["status"], "lobby");
     assert_eq!(game["settings"]["num_imposters"], 1);
+    assert_eq!(game["settings"]["num_rounds"], 5);
     assert_eq!(game["players"].as_array().unwrap().len(), 4);
 
     let (status, round) = post_empty(&app, &rounds(&game_id)).await;
@@ -213,11 +218,34 @@ async fn rejects_invalid_game_requests() {
     let (status, body) = post(
         &app,
         "/api/v1/game",
-        json!({ "game_type": "imposter", "num_imposters": 0 }),
+        json!({ "game_type": "imposter", "num_imposters": 0, "num_rounds": 3 }),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body["error"].as_str().unwrap().contains("num_imposters"));
+
+    let (status, _) = post(
+        &app,
+        "/api/v1/game",
+        json!({ "game_type": "imposter", "num_imposters": 1 }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "num_rounds is required"
+    );
+
+    for num_rounds in [0, 51] {
+        let (status, body) = post(
+            &app,
+            "/api/v1/game",
+            json!({ "game_type": "imposter", "num_imposters": 1, "num_rounds": num_rounds }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body["error"].as_str().unwrap().contains("num_rounds"));
+    }
 
     let (status, _) = get(&app, "/api/v1/game/does-not-exist").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -373,20 +401,58 @@ async fn forced_reveal_then_next_round() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-#[tokio::test]
-async fn ended_game_rejects_actions() {
-    let app = test_app().await;
-    let game_id = create_game(&app, 1).await;
-    add_players(&app, &game_id, 4).await;
+/// Play through a round with a forced reveal; returns the revealed view.
+async fn play_round(app: &Router, game_id: &str, players: &[String]) -> Value {
+    let (status, round) = post_empty(app, &rounds(game_id)).await;
+    assert_eq!(status, StatusCode::CREATED, "{round}");
+    post_empty(app, &format!("{}/current/voting", rounds(game_id))).await;
+    vote(app, game_id, &players[0], &players[1]).await;
+    let (status, view) = post_empty(app, &format!("{}/current/reveal", rounds(game_id))).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    view
+}
 
-    let (status, game) = post_empty(&app, &format!("/api/v1/game/{game_id}/end")).await;
-    assert_eq!(status, StatusCode::OK);
+#[tokio::test]
+async fn game_finishes_after_last_round() {
+    let app = test_app().await;
+    let game_id = create_game_with_rounds(&app, 1, 2).await;
+    let players = add_players(&app, &game_id, 4).await;
+
+    play_round(&app, &game_id, &players).await;
+    let (_, game) = get(&app, &format!("/api/v1/game/{game_id}")).await;
+    assert_eq!(game["status"], "in_progress");
+
+    let view = play_round(&app, &game_id, &players).await;
+    assert_eq!(view["round_number"], 2);
+    assert_eq!(view["phase"], "revealed");
+    let (_, game) = get(&app, &format!("/api/v1/game/{game_id}")).await;
     assert_eq!(game["status"], "finished");
 
-    let (status, _) = post_empty(&app, &format!("/api/v1/game/{game_id}/end")).await;
-    assert_eq!(status, StatusCode::CONFLICT);
+    // The final result stays readable, but nothing else can happen.
+    let (status, view) = get(&app, &format!("{}/current", rounds(&game_id))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!view["result"].is_null());
     let (status, _) = post_empty(&app, &rounds(&game_id)).await;
     assert_eq!(status, StatusCode::CONFLICT);
+
+    // There is no manual end any more.
+    let (status, _) = post_empty(&app, &format!("/api/v1/game/{game_id}/end")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn last_vote_finishes_single_round_game() {
+    let app = test_app().await;
+    let game_id = create_game_with_rounds(&app, 1, 1).await;
+    let players = add_players(&app, &game_id, 3).await;
+
+    post_empty(&app, &rounds(&game_id)).await;
+    post_empty(&app, &format!("{}/current/voting", rounds(&game_id))).await;
+    for (i, voter) in players.iter().enumerate() {
+        vote(&app, &game_id, voter, &players[(i + 1) % players.len()]).await;
+    }
+    let (_, game) = get(&app, &format!("/api/v1/game/{game_id}")).await;
+    assert_eq!(game["status"], "finished");
 }
 
 type Socket =
@@ -404,7 +470,7 @@ async fn next_json(socket: &mut Socket) -> Value {
 #[tokio::test]
 async fn websocket_receives_personalized_events() {
     let app = test_app().await;
-    let game_id = create_game(&app, 1).await;
+    let game_id = create_game_with_rounds(&app, 1, 1).await;
     let players = add_players(&app, &game_id, 4).await;
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -446,8 +512,7 @@ async fn websocket_receives_personalized_events() {
     let revealed = next_json(&mut socket).await;
     assert_eq!(revealed["type"], "round_revealed");
     assert_eq!(revealed["result"]["round_number"], 1);
-
-    post_empty(&app, &format!("/api/v1/game/{game_id}/end")).await;
+    // That was the only round, so the game ends.
     assert_eq!(next_json(&mut socket).await["type"], "game_ended");
 
     // An unknown player is rejected before the upgrade.
@@ -481,7 +546,7 @@ async fn expect_phase(socket: &mut Socket, round_number: i64, phase: &str) {
 #[tokio::test]
 async fn tv_websocket_streams_round() {
     let app = test_app().await;
-    let game_id = create_game(&app, 1).await;
+    let game_id = create_game_with_rounds(&app, 1, 1).await;
     let addr = serve(&app).await;
     let mut tv = connect_tv(addr, &game_id).await;
 
@@ -526,7 +591,7 @@ async fn tv_websocket_streams_round() {
     assert_eq!(revealed["result"]["round_number"], 1);
     expect_phase(&mut tv, 1, "revealed").await;
 
-    post_empty(&app, &format!("/api/v1/game/{game_id}/end")).await;
+    // That was the only round, so the game ends.
     assert_eq!(next_json(&mut tv).await["type"], "game_ended");
     let closed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
