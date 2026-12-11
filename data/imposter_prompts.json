@@ -1434,5 +1434,165 @@
   {
     "question": "Act out the weather today.",
     "type": "Emote"
+  },
+  {
+    "question": "A book you read as a kid.",
+    "imposter_question": "A book you hated as a kid.",
+    "type": "Written"
+  },
+  {
+    "question": "A food you could eat every day.",
+    "imposter_question": "A food you would never eat again.",
+    "type": "Written"
+  },
+  {
+    "question": "A movie you could watch over and over.",
+    "imposter_question": "A movie you walked out of, or wish you had.",
+    "type": "Written"
+  },
+  {
+    "question": "Somewhere you'd love to go on holiday.",
+    "imposter_question": "Somewhere you'd never want to go on holiday.",
+    "type": "Written"
+  },
+  {
+    "question": "A job you wanted as a kid.",
+    "imposter_question": "A job you'd hate to have.",
+    "type": "Written"
+  },
+  {
+    "question": "A song that always gets you dancing.",
+    "imposter_question": "A song that gets stuck in your head and annoys you.",
+    "type": "Written"
+  },
+  {
+    "question": "Something you'd take to a desert island.",
+    "imposter_question": "Something you'd take on a weekend camping trip.",
+    "type": "Written"
+  },
+  {
+    "question": "A celebrity you'd like to have dinner with.",
+    "imposter_question": "A celebrity you'd like to be stuck in a lift with.",
+    "type": "Written"
+  },
+  {
+    "question": "Your favourite pizza topping.",
+    "imposter_question": "A pizza topping you can't stand.",
+    "type": "Written"
+  },
+  {
+    "question": "A board game you love.",
+    "imposter_question": "A board game that ruins friendships.",
+    "type": "Written"
+  },
+  {
+    "question": "The best gift you've ever received.",
+    "imposter_question": "The worst gift you've ever received.",
+    "type": "Written"
+  },
+  {
+    "question": "A smell that reminds you of home.",
+    "imposter_question": "A smell you can't stand.",
+    "type": "Written"
+  },
+  {
+    "question": "An animal you'd like as a pet.",
+    "imposter_question": "An animal you'd be scared to meet.",
+    "type": "Written"
+  },
+  {
+    "question": "A TV show you binge-watched.",
+    "imposter_question": "A TV show you gave up on.",
+    "type": "Written"
+  },
+  {
+    "question": "Something you always buy at the supermarket.",
+    "imposter_question": "Something you always forget to buy at the supermarket.",
+    "type": "Written"
+  },
+  {
+    "question": "A superpower you'd like to have.",
+    "imposter_question": "A superpower that would be more annoying than useful.",
+    "type": "Written"
+  },
+  {
+    "question": "A cartoon you watched as a kid.",
+    "imposter_question": "A cartoon that scared you as a kid.",
+    "type": "Written"
+  },
+  {
+    "question": "Your go-to karaoke song.",
+    "imposter_question": "A song you'd never sing at karaoke.",
+    "type": "Written"
+  },
+  {
+    "question": "A hobby you'd like to pick up.",
+    "imposter_question": "A hobby you tried and quit.",
+    "type": "Written"
+  },
+  {
+    "question": "The best thing about summer.",
+    "imposter_question": "The worst thing about summer.",
+    "type": "Written"
+  },
+  {
+    "question": "A sweet you loved as a kid.",
+    "imposter_question": "A sweet you were never allowed to have as a kid.",
+    "type": "Written"
+  },
+  {
+    "question": "A famous landmark you'd like to visit.",
+    "imposter_question": "A famous landmark that's overrated.",
+    "type": "Written"
+  },
+  {
+    "question": "Something that makes a great first date.",
+    "imposter_question": "Something that makes a terrible first date.",
+    "type": "Written"
+  },
+  {
+    "question": "A sport you enjoy watching.",
+    "imposter_question": "A sport you find boring to watch.",
+    "type": "Written"
+  },
+  {
+    "question": "A name you'd give a pet goldfish.",
+    "imposter_question": "A name you'd give a pet dog.",
+    "type": "Written"
+  },
+  {
+    "question": "A breakfast food you love.",
+    "imposter_question": "A food that should never be eaten for breakfast.",
+    "type": "Written"
+  },
+  {
+    "question": "A video game you played growing up.",
+    "imposter_question": "A video game you were terrible at.",
+    "type": "Written"
+  },
+  {
+    "question": "Something you'd find in a kitchen drawer.",
+    "imposter_question": "Something you'd find in a garden shed.",
+    "type": "Written"
+  },
+  {
+    "question": "A fictional character you'd want as a friend.",
+    "imposter_question": "A fictional character you'd want as a roommate.",
+    "type": "Written"
+  },
+  {
+    "question": "A word that makes you smile.",
+    "imposter_question": "A word that makes you cringe.",
+    "type": "Written"
+  },
+  {
+    "question": "A thing you'd do with a free afternoon.",
+    "imposter_question": "A thing you'd do on a rainy day indoors.",
+    "type": "Written"
+  },
+  {
+    "question": "A drink you'd order at a fancy restaurant.",
+    "imposter_question": "A drink you'd order at a dive bar.",
+    "type": "Written"
   }
 ]

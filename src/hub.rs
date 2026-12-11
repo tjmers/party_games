@@ -8,7 +8,7 @@ use tokio::sync::broadcast;
 
 use crate::games::{
     Player,
-    imposter::{Mode, Phase, RoundResult},
+    imposter::{Answer, Mode, Phase, RoundResult},
 };
 
 const CHANNEL_CAPACITY: usize = 64;
@@ -16,8 +16,8 @@ const CHANNEL_CAPACITY: usize = 64;
 /// Events broadcast to every WebSocket subscribed to a game.
 ///
 /// These never carry secret information (who the imposters are, or the
-/// prompt). Sockets personalize `RoundStarted` and `ModeChosen` for their
-/// own player.
+/// prompt before voting opens). Sockets personalize `RoundStarted` and
+/// `ModeChosen` for their own player.
 ///
 /// Times are milliseconds since the Unix epoch on the server's clock. Every
 /// socket message also carries `server_time` so clients can correct for
@@ -39,12 +39,17 @@ pub enum GameEvent {
         voter_ids: Vec<String>,
         total: i64,
     },
-    /// A round started: in `choosing` while `chooser_id` picks the mode,
-    /// or straight in `answering` when the game has only one mode.
+    /// A round started: in `choosing` while `chooser_id` picks the set's
+    /// mode from `choices`, or straight in `answering` when the mode is
+    /// already known (later rounds of a set, the written final, or a game
+    /// with only one mode).
     RoundStarted {
         round_number: i64,
         phase: Phase,
+        set_number: i64,
+        round_in_set: i64,
         chooser_id: Option<String>,
+        choices: Vec<Mode>,
         mode: Option<Mode>,
         /// When choosing, or reading, runs out.
         deadline: Option<i64>,
@@ -63,8 +68,8 @@ pub enum GameEvent {
         ready: i64,
         total: i64,
     },
-    /// Everyone answers with a thumbs up or down at `answer_at`. Voting
-    /// opens at `voting_at`.
+    /// Everyone answers at once at `answer_at`. Voting opens at
+    /// `voting_at`. Written rounds skip this.
     CountdownStarted {
         round_number: i64,
         answer_at: i64,
@@ -74,6 +79,10 @@ pub enum GameEvent {
         round_number: i64,
         /// When voting closes.
         deadline: Option<i64>,
+        /// The innocents' prompt.
+        prompt: Option<String>,
+        /// Everyone's answers, in written rounds.
+        answers: Vec<Answer>,
     },
     /// A vote was submitted (selections aren't announced).
     VoteCast {

@@ -25,6 +25,7 @@ pub fn router() -> Router<AppState> {
         .route("/rounds/current", get(get_current_round))
         .route("/rounds/current/mode", post(choose_mode))
         .route("/rounds/current/ready", post(mark_ready))
+        .route("/rounds/current/answer", post(submit_answer))
         .route("/rounds/current/selection", put(select_vote))
         .route("/rounds/current/votes", post(submit_vote))
         .route("/rounds/current/reveal", post(reveal))
@@ -40,6 +41,12 @@ pub struct PlayerQuery {
 #[derive(Debug, Deserialize)]
 pub struct ReadyRequest {
     pub player_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AnswerRequest {
+    pub player_id: String,
+    pub text: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -86,7 +93,10 @@ pub(crate) fn announce(state: &AppState, round: &Round, view: &RoundView, change
             GameEvent::RoundStarted {
                 round_number,
                 phase: round.phase,
+                set_number: round.set_number,
+                round_in_set: round.round_in_set,
                 chooser_id: round.chooser_id.clone(),
+                choices: view.choices.clone(),
                 mode: round.mode,
                 deadline: round.deadline,
             },
@@ -120,6 +130,8 @@ pub(crate) fn announce(state: &AppState, round: &Round, view: &RoundView, change
             GameEvent::VotingStarted {
                 round_number,
                 deadline: round.deadline,
+                prompt: view.prompt.clone(),
+                answers: view.answers.clone(),
             },
         ),
         Change::Revealed { game_finished } => {
@@ -220,26 +232,71 @@ async fn mark_ready(
     Json(body): Json<ReadyRequest>,
 ) -> AppResult<Json<RoundView>> {
     let mut tx = state.pool.begin_with(BEGIN_WRITE).await?;
-    let (game, _) = load_game(&mut tx, &game_id).await?;
+    let (game, settings) = load_game(&mut tx, &game_id).await?;
     ensure_active(&game)?;
-    let (round, change) =
-        super::mark_ready(&mut tx, &game_id, &body.player_id, &state.timing, now_ms()).await?;
+    let (round, change) = super::mark_ready(
+        &mut tx,
+        &game_id,
+        &body.player_id,
+        &settings,
+        &state.timing,
+        now_ms(),
+    )
+    .await?;
     let view = super::round_view(&mut tx, &round, None).await?;
     tx.commit().await?;
 
-    state.hub.publish(
+    announce_ready(&state, &round, &view, body.player_id, change);
+    Ok(Json(view))
+}
+
+/// `POST /rounds/current/answer`: a player's answer in a written round,
+/// which also marks them ready.
+async fn submit_answer(
+    State(state): State<AppState>,
+    Path(game_id): Path<String>,
+    Json(body): Json<AnswerRequest>,
+) -> AppResult<Json<RoundView>> {
+    let mut tx = state.pool.begin_with(BEGIN_WRITE).await?;
+    let (game, settings) = load_game(&mut tx, &game_id).await?;
+    ensure_active(&game)?;
+    let (round, change) = super::submit_answer(
+        &mut tx,
         &game_id,
+        &body.player_id,
+        &body.text,
+        &settings,
+        &state.timing,
+        now_ms(),
+    )
+    .await?;
+    let view = super::round_view(&mut tx, &round, None).await?;
+    tx.commit().await?;
+
+    announce_ready(&state, &round, &view, body.player_id, change);
+    Ok(Json(view))
+}
+
+/// Publish that a player is ready, then whatever that set off.
+fn announce_ready(
+    state: &AppState,
+    round: &Round,
+    view: &RoundView,
+    player_id: String,
+    change: Option<Change>,
+) {
+    state.hub.publish(
+        &round.game_id,
         GameEvent::PlayerReady {
             round_number: view.round_number,
-            player_id: body.player_id,
+            player_id,
             ready: view.ready_ids.len() as i64,
             total: view.total_players,
         },
     );
     if let Some(change) = change {
-        announce(&state, &round, &view, change);
+        announce(state, round, view, change);
     }
-    Ok(Json(view))
 }
 
 async fn select_vote(

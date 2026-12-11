@@ -54,7 +54,7 @@ pub struct Player {
 
 /// Body of `POST /api/v1/game`. The `game_type` field selects the variant and
 /// the remaining fields are that game's settings, e.g.
-/// `{"game_type": "imposter", "num_imposters": 2, "num_rounds": 5}`.
+/// `{"game_type": "imposter", "num_imposters": 2, "num_sets": 4}`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "game_type", rename_all = "snake_case")]
 pub enum CreateGameRequest {

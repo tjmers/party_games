@@ -71,14 +71,15 @@ async fn post_empty(app: &Router, uri: &str) -> (StatusCode, Value) {
 }
 
 async fn create_game(app: &Router, num_imposters: u32) -> String {
-    create_game_with_rounds(app, num_imposters, 5).await
+    create_game_with_sets(app, num_imposters, 5).await
 }
 
-/// A game with only the raise-your-hand mode, so rounds skip choosing.
-async fn create_game_with_rounds(app: &Router, num_imposters: u32, num_rounds: u32) -> String {
+/// A game with only the raise-your-hand mode, so sets skip choosing. Its
+/// last set is the written one.
+async fn create_game_with_sets(app: &Router, num_imposters: u32, num_sets: u32) -> String {
     create_game_with(
         app,
-        json!({ "game_type": "imposter", "num_imposters": num_imposters, "num_rounds": num_rounds,
+        json!({ "game_type": "imposter", "num_imposters": num_imposters, "num_sets": num_sets,
                 "modes": ["raise_hand"] }),
     )
     .await
@@ -153,6 +154,42 @@ async fn ready(app: &Router, game_id: &str, player: &str) -> (StatusCode, Value)
     .await
 }
 
+/// Write an answer in a written round.
+async fn answer(app: &Router, game_id: &str, player: &str, text: &str) -> (StatusCode, Value) {
+    post(
+        app,
+        &format!("{}/current/answer", rounds(game_id)),
+        json!({ "player_id": player, "text": text }),
+    )
+    .await
+}
+
+async fn current(app: &Router, game_id: &str) -> Value {
+    let (status, view) = get(app, &format!("{}/current", rounds(game_id))).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    view
+}
+
+async fn reveal(app: &Router, game_id: &str) -> Value {
+    let (status, view) = post_empty(app, &format!("{}/current/reveal", rounds(game_id))).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    view
+}
+
+/// The current round's imposter, in a one-imposter game.
+async fn imposter_of(app: &Router, game_id: &str, players: &[String]) -> String {
+    for player in players {
+        if assignment(app, game_id, player).await["is_imposter"] == true {
+            return player.clone();
+        }
+    }
+    panic!("no imposter");
+}
+
+async fn game_status(app: &Router, game_id: &str) -> Value {
+    get(app, &format!("/api/v1/game/{game_id}")).await.1["status"].clone()
+}
+
 /// Poll the current round until it reaches `phase`.
 async fn wait_for_phase(app: &Router, game_id: &str, phase: &str) -> Value {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -169,10 +206,16 @@ async fn wait_for_phase(app: &Router, game_id: &str, phase: &str) -> Value {
     }
 }
 
-/// Everyone reads their question, then wait out the countdown until voting opens.
+/// Everyone reads their question (or writes an answer), then wait out the
+/// countdown until voting opens.
 async fn start_voting(app: &Router, game_id: &str, players: &[String]) -> Value {
+    let written = current(app, game_id).await["mode"] == "written";
     for player in players {
-        let (status, view) = ready(app, game_id, player).await;
+        let (status, view) = if written {
+            answer(app, game_id, player, &format!("answer from {player}")).await
+        } else {
+            ready(app, game_id, player).await
+        };
         assert_eq!(status, StatusCode::OK, "{view}");
     }
     wait_for_phase(app, game_id, "voting").await
@@ -227,17 +270,24 @@ async fn full_round_flow() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(game["status"], "lobby");
     assert_eq!(game["settings"]["num_imposters"], 1);
-    assert_eq!(game["settings"]["num_rounds"], 5);
+    assert_eq!(game["settings"]["num_sets"], 5);
+    assert_eq!(game["settings"]["write_seconds"], 60, "default");
     assert_eq!(game["settings"]["read_seconds"], 20, "default");
     assert_eq!(game["players"].as_array().unwrap().len(), 4);
 
     let (status, round) = post_empty(&app, &rounds(&game_id)).await;
     assert_eq!(status, StatusCode::CREATED, "{round}");
     assert_eq!(round["round_number"], 1);
+    assert_eq!(round["set_number"], 1);
+    assert_eq!(round["round_in_set"], 1);
     assert_eq!(round["phase"], "answering");
     assert!(
         round["assignment"].is_null(),
         "public view must not leak assignments"
+    );
+    assert!(
+        round["prompt"].is_null(),
+        "the prompt is secret until voting"
     );
 
     let (_, game) = get(&app, &format!("/api/v1/game/{game_id}")).await;
@@ -277,6 +327,12 @@ async fn full_round_flow() {
     }
     let view = wait_for_phase(&app, &game_id, "voting").await;
     assert!(view["deadline"].as_i64().is_some());
+    assert_eq!(
+        view["prompt"],
+        prompts[0].as_str(),
+        "voting shows the prompt"
+    );
+    assert_eq!(view["answers"], json!([]));
 
     // Everyone accuses the imposter; the imposter accuses someone else.
     let scapegoat = players.iter().find(|p| **p != imposter).unwrap();
@@ -299,12 +355,37 @@ async fn full_round_flow() {
 
     let (_, view) = get(&app, &format!("{}/current", rounds(&game_id))).await;
     let result = &view["result"];
+    assert_eq!(result["voted_out"], imposter.as_str());
+    assert_eq!(result["voted_out_was_imposter"], true);
+    // Catching the imposter ends the set, so it can be named.
+    assert_eq!(result["ends_set"], true);
     assert_eq!(result["imposter_ids"], json!([imposter]));
-    assert_eq!(result["most_voted"], json!([imposter]));
-    assert_eq!(result["imposters_caught"], true);
     assert_eq!(result["prompt"], prompts[0].as_str());
     assert_eq!(result["tally"][0]["votes"], 3);
     assert_eq!(result["votes"].as_array().unwrap().len(), 4);
+    // Innocents: +1 for the right vote, +2 for catching the imposter.
+    let scores = result["scores"].as_array().unwrap();
+    assert_eq!(scores.len(), 4);
+    for score in scores {
+        let expected = if score["player_id"] == imposter.as_str() {
+            0
+        } else {
+            3
+        };
+        assert_eq!(score["points"], expected, "{score}");
+    }
+    assert_eq!(
+        scores[3]["player_id"],
+        imposter.as_str(),
+        "sorted by points"
+    );
+
+    // The next round starts the next set.
+    let (status, round) = post_empty(&app, &rounds(&game_id)).await;
+    assert_eq!(status, StatusCode::CREATED, "{round}");
+    assert_eq!(round["round_number"], 2);
+    assert_eq!(round["set_number"], 2);
+    assert_eq!(round["round_in_set"], 1);
 }
 
 #[tokio::test]
@@ -342,41 +423,39 @@ async fn rejects_invalid_game_requests() {
     let (status, body) = post(
         &app,
         "/api/v1/game",
-        json!({ "game_type": "imposter", "num_imposters": 0, "num_rounds": 3 }),
+        json!({ "game_type": "imposter", "num_imposters": 0, "num_sets": 3 }),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body["error"].as_str().unwrap().contains("num_imposters"));
 
-    let (status, _) = post(
+    let (status, game) = post(
         &app,
         "/api/v1/game",
         json!({ "game_type": "imposter", "num_imposters": 1 }),
     )
     .await;
-    assert_eq!(
-        status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "num_rounds is required"
-    );
+    assert_eq!(status, StatusCode::CREATED, "{game}");
+    assert_eq!(game["settings"]["num_sets"], 4, "default");
 
-    for num_rounds in [0, 51] {
+    for num_sets in [0, 11] {
         let (status, body) = post(
             &app,
             "/api/v1/game",
-            json!({ "game_type": "imposter", "num_imposters": 1, "num_rounds": num_rounds }),
+            json!({ "game_type": "imposter", "num_imposters": 1, "num_sets": num_sets }),
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert!(body["error"].as_str().unwrap().contains("num_rounds"));
+        assert!(body["error"].as_str().unwrap().contains("num_sets"));
     }
 
     for (field, value) in [
         ("read_seconds", 2),
         ("vote_seconds", 301),
         ("results_seconds", 0),
+        ("write_seconds", 0),
     ] {
-        let mut body = json!({ "game_type": "imposter", "num_imposters": 1, "num_rounds": 3 });
+        let mut body = json!({ "game_type": "imposter", "num_imposters": 1, "num_sets": 3 });
         body[field] = json!(value);
         let (status, body) = post(&app, "/api/v1/game", body).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -386,7 +465,7 @@ async fn rejects_invalid_game_requests() {
     let (status, game) = post(
         &app,
         "/api/v1/game",
-        json!({ "game_type": "imposter", "num_imposters": 1, "num_rounds": 3,
+        json!({ "game_type": "imposter", "num_imposters": 1, "num_sets": 3,
                 "read_seconds": 10, "vote_seconds": 60, "results_seconds": 5 }),
     )
     .await;
@@ -540,6 +619,7 @@ async fn forced_reveal_then_next_round() {
     let (status, _) = post_empty(&app, &format!("{}/current/reveal", rounds(&game_id))).await;
     assert_eq!(status, StatusCode::CONFLICT, "cannot reveal before voting");
 
+    let imposter = imposter_of(&app, &game_id, &players).await;
     start_voting(&app, &game_id, &players).await;
     vote(&app, &game_id, &players[0], &players[1]).await;
     // A selection that was never submitted still counts at the reveal.
@@ -552,15 +632,23 @@ async fn forced_reveal_then_next_round() {
         view["deadline"].as_i64().is_some(),
         "next round is scheduled"
     );
-    assert_eq!(
-        view["result"]["imposters_caught"], false,
-        "a tie never catches"
-    );
+    let result = &view["result"];
+    assert!(result["voted_out"].is_null(), "a tie votes nobody out");
+    assert_eq!(result["voted_out_was_imposter"], false);
+    // The set goes on, so nothing gives the imposter away.
+    assert_eq!(result["ends_set"], false);
+    assert_eq!(result["imposter_ids"], json!([]));
+    assert!(result["scores"].is_null());
     let first_prompt = view["result"]["prompt"].clone();
 
+    // The next round continues the set, with the same imposter.
     let (status, round) = post_empty(&app, &rounds(&game_id)).await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(round["round_number"], 2);
+    assert_eq!(round["set_number"], 1);
+    assert_eq!(round["round_in_set"], 2);
+    assert_eq!(round["mode"], "raise_hand");
+    assert_eq!(imposter_of(&app, &game_id, &players).await, imposter);
 
     let (status, round1) = get(&app, &format!("{}/1", rounds(&game_id))).await;
     assert_eq!(status, StatusCode::OK);
@@ -586,32 +674,61 @@ async fn forced_reveal_then_next_round() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-/// Play through a round with a forced reveal; returns the revealed view.
+/// Start a round and play it through with nobody voting, so the imposter
+/// is never caught; returns the revealed view.
 async fn play_round(app: &Router, game_id: &str, players: &[String]) -> Value {
     let (status, round) = post_empty(app, &rounds(game_id)).await;
     assert_eq!(status, StatusCode::CREATED, "{round}");
-    start_voting(app, game_id, players).await;
-    vote(app, game_id, &players[0], &players[1]).await;
-    let (status, view) = post_empty(app, &format!("{}/current/reveal", rounds(game_id))).await;
-    assert_eq!(status, StatusCode::OK, "{view}");
-    view
+    play_current_round(app, game_id, players).await
 }
 
 #[tokio::test]
-async fn game_finishes_after_last_round() {
+async fn game_finishes_after_last_set() {
     let app = test_app().await;
-    let game_id = create_game_with_rounds(&app, 1, 2).await;
+    let game_id = create_game_with_sets(&app, 1, 2).await;
     let players = add_players(&app, &game_id, 4).await;
 
-    play_round(&app, &game_id, &players).await;
-    let (_, game) = get(&app, &format!("/api/v1/game/{game_id}")).await;
-    assert_eq!(game["status"], "in_progress");
+    // Set 1: three rounds with the same imposter, who is never caught.
+    let mut imposter = None;
+    for round_in_set in 1..=3 {
+        let (status, round) = post_empty(&app, &rounds(&game_id)).await;
+        assert_eq!(status, StatusCode::CREATED, "{round}");
+        assert_eq!(round["set_number"], 1);
+        assert_eq!(round["round_in_set"], round_in_set);
+        assert_eq!(round["mode"], "raise_hand");
+        let this = imposter_of(&app, &game_id, &players).await;
+        assert_eq!(imposter.get_or_insert(this.clone()), &this, "same imposter");
 
-    let view = play_round(&app, &game_id, &players).await;
-    assert_eq!(view["round_number"], 2);
+        let view = play_current_round(&app, &game_id, &players).await;
+        let result = &view["result"];
+        assert_eq!(result["ends_set"], round_in_set == 3);
+        if round_in_set < 3 {
+            assert_eq!(result["imposter_ids"], json!([]));
+            assert!(result["scores"].is_null());
+        }
+    }
+    // The uncaught imposter is named at the end of the set, with a point a round.
+    let (_, round3) = get(&app, &format!("{}/3", rounds(&game_id))).await;
+    let result = &round3["result"];
+    let imposter = imposter.unwrap();
+    assert_eq!(result["imposter_ids"], json!([imposter]));
+    assert_eq!(result["scores"][0]["player_id"], imposter.as_str());
+    assert_eq!(result["scores"][0]["points"], 3);
+    assert_eq!(result["scores"][1]["points"], 0);
+    assert_eq!(game_status(&app, &game_id).await, "in_progress");
+
+    // Set 2, the last, is written.
+    for round_in_set in 1..=3 {
+        let view = play_round(&app, &game_id, &players).await;
+        assert_eq!(view["set_number"], 2);
+        assert_eq!(view["round_in_set"], round_in_set);
+        assert_eq!(view["mode"], "written");
+    }
+    let view = current(&app, &game_id).await;
+    assert_eq!(view["round_number"], 6);
     assert_eq!(view["phase"], "revealed");
-    let (_, game) = get(&app, &format!("/api/v1/game/{game_id}")).await;
-    assert_eq!(game["status"], "finished");
+    assert_eq!(view["result"]["ends_set"], true);
+    assert_eq!(game_status(&app, &game_id).await, "finished");
 
     // The final result stays readable, but nothing else can happen.
     let (status, view) = get(&app, &format!("{}/current", rounds(&game_id))).await;
@@ -625,21 +742,105 @@ async fn game_finishes_after_last_round() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// Vote out `imposter` (who votes for someone else) with everyone's vote.
+async fn catch(app: &Router, game_id: &str, players: &[String], imposter: &str) {
+    let scapegoat = players.iter().find(|p| *p != imposter).unwrap();
+    for voter in players {
+        let target = if voter == imposter {
+            scapegoat
+        } else {
+            imposter
+        };
+        let (status, view) = vote(app, game_id, voter, target).await;
+        assert_eq!(status, StatusCode::OK, "{view}");
+    }
+}
+
 #[tokio::test]
-async fn last_vote_finishes_single_round_game() {
+async fn catching_the_imposter_in_the_last_set_finishes_the_game() {
     let app = test_app().await;
-    let game_id = create_game_with_rounds(&app, 1, 1).await;
+    let game_id = create_game_with_sets(&app, 1, 1).await;
     let players = add_players(&app, &game_id, 3).await;
 
     post_empty(&app, &rounds(&game_id)).await;
+    let imposter = imposter_of(&app, &game_id, &players).await;
     start_voting(&app, &game_id, &players).await;
-    for (i, voter) in players.iter().enumerate() {
-        vote(&app, &game_id, voter, &players[(i + 1) % players.len()]).await;
-    }
-    let (_, game) = get(&app, &format!("/api/v1/game/{game_id}")).await;
-    assert_eq!(game["status"], "finished");
-    let (_, view) = get(&app, &format!("{}/current", rounds(&game_id))).await;
+    catch(&app, &game_id, &players, &imposter).await;
+    assert_eq!(game_status(&app, &game_id).await, "finished");
+    let view = current(&app, &game_id).await;
+    assert_eq!(view["round_number"], 1);
     assert!(view["deadline"].is_null(), "no next round after the last");
+    assert_eq!(view["result"]["ends_set"], true);
+}
+
+#[tokio::test]
+async fn written_final_set() {
+    let app = test_app().await;
+    let game_id = create_game_with_sets(&app, 1, 1).await;
+    let players = add_players(&app, &game_id, 4).await;
+
+    let (status, round) = post_empty(&app, &rounds(&game_id)).await;
+    assert_eq!(status, StatusCode::CREATED, "{round}");
+    assert_eq!(round["mode"], "written");
+    assert!(round["chooser_id"].is_null(), "nobody picks the final set");
+
+    // The imposter knows, and gets a different prompt from everyone else.
+    let imposter = imposter_of(&app, &game_id, &players).await;
+    let imposter_prompt = assignment(&app, &game_id, &imposter).await["prompt"].clone();
+    assert!(imposter_prompt.is_string(), "{imposter_prompt}");
+    let innocent = players.iter().find(|p| **p != imposter).unwrap();
+    let prompt = assignment(&app, &game_id, innocent).await["prompt"].clone();
+    assert!(prompt.is_string());
+    assert_ne!(prompt, imposter_prompt);
+
+    // Written rounds take answers, not a thumbs up.
+    let (status, _) = ready(&app, &game_id, &players[0]).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    for text in ["", "   ", &"x".repeat(201)] {
+        let (status, _) = answer(&app, &game_id, &players[0], text).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{text:?}");
+    }
+
+    // An answer can be changed until everyone has answered.
+    let (status, view) = answer(&app, &game_id, &players[0], "first").await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["ready_ids"], json!([players[0]]));
+    assert_eq!(
+        view["answers"],
+        json!([]),
+        "answers are hidden while writing"
+    );
+    answer(&app, &game_id, &players[0], "  Matilda  ").await;
+    for (i, player) in players.iter().enumerate().skip(1) {
+        let (status, view) = answer(&app, &game_id, player, &format!("book {i}")).await;
+        assert_eq!(status, StatusCode::OK, "{view}");
+    }
+
+    // The last answer opens voting at once, with no countdown.
+    let view = current(&app, &game_id).await;
+    assert_eq!(view["phase"], "voting");
+    assert!(view["answer_at"].is_null());
+    assert_eq!(view["prompt"], prompt);
+    let answers = view["answers"].as_array().unwrap();
+    assert_eq!(answers.len(), 4);
+    assert_eq!(
+        answers[0],
+        json!({ "player_id": players[0], "text": "Matilda" })
+    );
+    assert_eq!(answers[2]["text"], "book 2");
+
+    let (status, _) = answer(&app, &game_id, &players[0], "too late").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn answers_are_only_for_written_rounds() {
+    let app = test_app().await;
+    let game_id = create_game(&app, 1).await;
+    let players = add_players(&app, &game_id, 3).await;
+    post_empty(&app, &rounds(&game_id)).await;
+    let (status, _) = answer(&app, &game_id, &players[0], "hello").await;
+    assert_eq!(status, StatusCode::CONFLICT);
 }
 
 type Socket =
@@ -657,7 +858,7 @@ async fn next_json(socket: &mut Socket) -> Value {
 #[tokio::test]
 async fn websocket_receives_personalized_events() {
     let app = test_app().await;
-    let game_id = create_game_with_rounds(&app, 1, 1).await;
+    let game_id = create_game(&app, 1).await;
     let players = add_players(&app, &game_id, 4).await;
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -682,6 +883,8 @@ async fn websocket_receives_personalized_events() {
     let started = next_json(&mut socket).await;
     assert_eq!(started["type"], "round_started");
     assert_eq!(started["round_number"], 1);
+    assert_eq!(started["set_number"], 1);
+    assert_eq!(started["round_in_set"], 1);
     assert!(started["deadline"].as_i64().is_some(), "{started}");
     assert!(started["server_time"].as_i64().is_some(), "{started}");
     let expected = assignment(&app, &game_id, &players[0]).await;
@@ -702,6 +905,9 @@ async fn websocket_receives_personalized_events() {
     let voting = next_json(&mut socket).await;
     assert_eq!(voting["type"], "voting_started");
     assert!(voting["deadline"].as_i64().is_some());
+    assert_eq!(voting["prompt"], current(&app, &game_id).await["prompt"]);
+    assert!(voting["prompt"].is_string());
+    assert_eq!(voting["answers"], json!([]));
 
     // Selections aren't announced; submitted votes are.
     select(&app, &game_id, &players[1], &players[3]).await;
@@ -717,9 +923,9 @@ async fn websocket_receives_personalized_events() {
     let revealed = next_json(&mut socket).await;
     assert_eq!(revealed["type"], "round_revealed");
     assert_eq!(revealed["result"]["round_number"], 1);
-    assert!(revealed["next_round_at"].is_null());
-    // That was the only round, so the game ends.
-    assert_eq!(next_json(&mut socket).await["type"], "game_ended");
+    // A single vote catches nobody (or the imposter, ending the set), and
+    // there are more sets either way.
+    assert!(revealed["next_round_at"].is_i64(), "{revealed}");
 
     // An unknown player is rejected before the upgrade.
     let bad = format!("ws://{addr}/api/v1/game/{game_id}/ws?player_id=nobody");
@@ -752,7 +958,8 @@ async fn expect_phase(socket: &mut Socket, round_number: i64, phase: &str) {
 #[tokio::test]
 async fn tv_websocket_streams_round() {
     let app = test_app().await;
-    let game_id = create_game_with_rounds(&app, 1, 1).await;
+    // One set, so it's the written one.
+    let game_id = create_game_with_sets(&app, 1, 1).await;
     let addr = serve(&app).await;
     let mut tv = connect_tv(addr, &game_id).await;
 
@@ -776,18 +983,28 @@ async fn tv_websocket_streams_round() {
     assert_eq!(started["type"], "round_started");
     assert_eq!(started["round_number"], 1);
     assert!(started.get("assignment").is_none(), "{started}");
+    assert_eq!(started["mode"], "written");
     expect_phase(&mut tv, 1, "answering").await;
 
     for player in &players {
-        ready(&app, &game_id, player).await;
+        answer(&app, &game_id, player, "an answer").await;
         assert_eq!(next_json(&mut tv).await["type"], "player_ready");
     }
-    assert_eq!(next_json(&mut tv).await["type"], "countdown_started");
-    assert_eq!(next_json(&mut tv).await["type"], "voting_started");
+    // Written rounds skip the countdown.
+    let voting = next_json(&mut tv).await;
+    assert_eq!(voting["type"], "voting_started", "{voting}");
+    assert!(voting["prompt"].is_string());
+    assert_eq!(voting["answers"].as_array().unwrap().len(), 4);
     expect_phase(&mut tv, 1, "voting").await;
 
+    let imposter = imposter_of(&app, &game_id, &players).await;
+    let scapegoat = players.iter().find(|p| **p != imposter).unwrap();
     for (i, voter) in players.iter().enumerate() {
-        let target = &players[(i + 1) % players.len()];
+        let target = if *voter == imposter {
+            scapegoat
+        } else {
+            &imposter
+        };
         vote(&app, &game_id, voter, target).await;
         let cast = next_json(&mut tv).await;
         assert_eq!(cast["type"], "vote_cast");
@@ -799,9 +1016,11 @@ async fn tv_websocket_streams_round() {
     let revealed = next_json(&mut tv).await;
     assert_eq!(revealed["type"], "round_revealed");
     assert_eq!(revealed["result"]["round_number"], 1);
+    assert_eq!(revealed["result"]["voted_out"], imposter.as_str());
+    assert_eq!(revealed["result"]["ends_set"], true);
     expect_phase(&mut tv, 1, "revealed").await;
 
-    // That was the only round, so the game ends.
+    // Catching the imposter ended the only set, so the game ends.
     assert_eq!(next_json(&mut tv).await["type"], "game_ended");
     let closed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
@@ -862,9 +1081,9 @@ async fn timers_run_the_round() {
     let (status, game) = post(
         &app,
         "/api/v1/game",
-        json!({ "game_type": "imposter", "num_imposters": 1, "num_rounds": 2,
+        json!({ "game_type": "imposter", "num_imposters": 1, "num_sets": 2,
                 "read_seconds": 3, "vote_seconds": 3, "results_seconds": 3,
-                "modes": ["raise_hand"] }),
+                "write_seconds": 3, "modes": ["raise_hand"] }),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
@@ -893,12 +1112,24 @@ async fn timers_run_the_round() {
     assert_eq!(votes.len(), 2, "the selection was submitted automatically");
     assert_eq!(view["votes_cast"], 2);
 
-    // The next round starts by itself, and the game ends after it.
+    // That was a tie, so the next round continues the set by itself.
     let view = wait_for_phase(&app, &game_id, "answering").await;
     assert_eq!(view["round_number"], 2);
-    wait_for_phase(&app, &game_id, "revealed").await;
-    let (_, game) = get(&app, &format!("/api/v1/game/{game_id}")).await;
-    assert_eq!(game["status"], "finished");
+    assert_eq!(view["round_in_set"], 2);
+
+    // Nobody votes from here on, so both sets run their three rounds, and
+    // the written set's writing time runs out too.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while game_status(&app, &game_id).await != "finished" {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the game never finished"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let view = current(&app, &game_id).await;
+    assert_eq!(view["round_number"], 6);
+    assert_eq!(view["mode"], "written");
 }
 
 async fn choose(app: &Router, game_id: &str, player: &str, mode: &str) -> (StatusCode, Value) {
@@ -927,7 +1158,7 @@ async fn lists_modes_with_defaults() {
     // A game that names no modes gets the defaults.
     let game_id = create_game_with(
         &app,
-        json!({ "game_type": "imposter", "num_imposters": 1, "num_rounds": 3 }),
+        json!({ "game_type": "imposter", "num_imposters": 1, "num_sets": 3 }),
     )
     .await;
     let (_, game) = get(&app, &format!("/api/v1/game/{game_id}")).await;
@@ -940,10 +1171,20 @@ async fn lists_modes_with_defaults() {
     let (status, body) = post(
         &app,
         "/api/v1/game",
-        json!({ "game_type": "imposter", "num_imposters": 1, "num_rounds": 3, "modes": ["juggling"] }),
+        json!({ "game_type": "imposter", "num_imposters": 1, "num_sets": 3, "modes": ["juggling"] }),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    // Written is kept for the last set; it can't be picked.
+    let (status, body) = post(
+        &app,
+        "/api/v1/game",
+        json!({ "game_type": "imposter", "num_imposters": 1, "num_sets": 3,
+                "modes": ["point", "written"] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 }
 
 #[tokio::test]
@@ -951,37 +1192,41 @@ async fn chooser_picks_the_mode() {
     let app = test_app().await;
     let game_id = create_game_with(
         &app,
-        json!({ "game_type": "imposter", "num_imposters": 1, "num_rounds": 8,
+        json!({ "game_type": "imposter", "num_imposters": 1, "num_sets": 3,
                 "modes": ["point", "fingers"] }),
     )
     .await;
     let players = add_players(&app, &game_id, 4).await;
 
     let mut choosers = Vec::new();
-    for round_number in 1..=8 {
+    for (set_number, mode, choices) in [
+        (1, "fingers", json!(["point", "fingers"])),
+        (2, "point", json!(["point"])),
+    ] {
         let (status, round) = post_empty(&app, &rounds(&game_id)).await;
         assert_eq!(status, StatusCode::CREATED, "{round}");
-        assert_eq!(round["round_number"], round_number);
+        assert_eq!(round["set_number"], set_number);
         assert_eq!(round["phase"], "choosing");
         assert!(round["mode"].is_null());
+        assert_eq!(round["choices"], choices, "a mode is played once");
         let chooser = round["chooser_id"].as_str().unwrap().to_string();
         assert!(players.contains(&chooser));
+        assert!(!choosers.contains(&chooser), "a new chooser each set");
         // Nobody has a question until the mode is picked.
         assert!(assignment(&app, &game_id, &chooser).await.is_null());
 
         let other = players.iter().find(|p| **p != chooser).unwrap();
-        let (status, _) = choose(&app, &game_id, other, "point").await;
+        let (status, _) = choose(&app, &game_id, other, mode).await;
         assert_eq!(status, StatusCode::CONFLICT, "only the chooser picks");
         let (status, _) = choose(&app, &game_id, &chooser, "emote").await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "emote isn't enabled");
+        if set_number == 2 {
+            let (status, body) = choose(&app, &game_id, &chooser, "fingers").await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        }
         let (status, _) = ready(&app, &game_id, &chooser).await;
         assert_eq!(status, StatusCode::CONFLICT, "nothing to read yet");
 
-        let mode = if round_number % 2 == 0 {
-            "point"
-        } else {
-            "fingers"
-        };
         let (status, view) = choose(&app, &game_id, &chooser, mode).await;
         assert_eq!(status, StatusCode::OK, "{view}");
         assert_eq!(view["phase"], "answering");
@@ -989,29 +1234,29 @@ async fn chooser_picks_the_mode() {
         assert!(!view["assignment"].is_null());
         let (status, _) = choose(&app, &game_id, &chooser, mode).await;
         assert_eq!(status, StatusCode::CONFLICT, "the mode is already picked");
+        play_current_round(&app, &game_id, &players).await;
 
-        let view = play_current_round(&app, &game_id, &players).await;
-        assert_eq!(view["result"]["mode"], mode);
+        // The rest of the set keeps the mode, with nobody choosing.
+        for _ in 2..=3 {
+            let view = play_round(&app, &game_id, &players).await;
+            assert_eq!(view["result"]["mode"], mode);
+            assert!(view["chooser_id"].is_null());
+        }
         choosers.push(chooser);
     }
 
-    // Everyone picks once before anyone picks again.
-    for cycle in choosers.chunks(players.len()) {
-        let mut cycle = cycle.to_vec();
-        cycle.sort();
-        let mut expected = players.clone();
-        expected.sort();
-        assert_eq!(cycle, expected);
-    }
+    // The last set is written, and nobody chooses it.
+    let (_, round) = post_empty(&app, &rounds(&game_id)).await;
+    assert_eq!(round["set_number"], 3);
+    assert_eq!(round["mode"], "written");
+    assert!(round["chooser_id"].is_null());
 }
 
-/// Ready up, vote and reveal the current round, which is in answering.
+/// Ready up and reveal the current round, which is in answering, with
+/// nobody voting.
 async fn play_current_round(app: &Router, game_id: &str, players: &[String]) -> Value {
     start_voting(app, game_id, players).await;
-    vote(app, game_id, &players[0], &players[1]).await;
-    let (status, view) = post_empty(app, &format!("{}/current/reveal", rounds(game_id))).await;
-    assert_eq!(status, StatusCode::OK, "{view}");
-    view
+    reveal(app, game_id).await
 }
 
 #[tokio::test]
@@ -1019,7 +1264,7 @@ async fn mode_is_picked_at_random_when_choosing_runs_out() {
     let app = fast_app().await;
     let game_id = create_game_with(
         &app,
-        json!({ "game_type": "imposter", "num_imposters": 1, "num_rounds": 1,
+        json!({ "game_type": "imposter", "num_imposters": 1, "num_sets": 2,
                 "choose_seconds": 3, "read_seconds": 300, "modes": ["object", "emote"] }),
     )
     .await;
@@ -1145,7 +1390,7 @@ async fn kicking_the_chooser_picks_a_mode() {
     let app = test_app().await;
     let game_id = create_game_with(
         &app,
-        json!({ "game_type": "imposter", "num_imposters": 1, "num_rounds": 3,
+        json!({ "game_type": "imposter", "num_imposters": 1, "num_sets": 3,
                 "modes": ["point", "fingers"] }),
     )
     .await;
