@@ -8,7 +8,8 @@ import { useAction } from "../hooks/useAction";
 import { parseGameId } from "../lib/session";
 
 const MAX_IMPOSTERS = 10;
-const MAX_ROUNDS = 50;
+// The last set is always the written one.
+const MAX_SETS = 10;
 // The server allows 3–300 seconds for each timer.
 const TIMER_STEP = 5;
 const MIN_TIMER = 5;
@@ -17,13 +18,14 @@ const MAX_TIMER = 180;
 export default function Home() {
   const navigate = useNavigate();
   const [imposters, setImposters] = useState(1);
-  const [rounds, setRounds] = useState(5);
+  const [sets, setSets] = useState(4);
   const [modes, setModes] = useState<ModeInfo[] | null>(null);
   const [enabled, setEnabled] = useState<Mode[]>([]);
   const [chooseSeconds, setChooseSeconds] = useState(15);
   const [readSeconds, setReadSeconds] = useState(20);
   const [voteSeconds, setVoteSeconds] = useState(30);
   const [resultsSeconds, setResultsSeconds] = useState(15);
+  const [writeSeconds, setWriteSeconds] = useState(60);
   const [code, setCode] = useState("");
   const { run, pending, error, clearError } = useAction();
 
@@ -52,12 +54,13 @@ export default function Home() {
     run("host", async () => {
       const game = await api.createImposterGame({
         num_imposters: imposters,
-        num_rounds: rounds,
+        num_sets: sets,
         modes: modes ? enabled : undefined,
         choose_seconds: chooseSeconds,
         read_seconds: readSeconds,
         vote_seconds: voteSeconds,
         results_seconds: resultsSeconds,
+        write_seconds: writeSeconds,
       });
       navigate(`/tv/${game.id}`);
     });
@@ -75,7 +78,8 @@ export default function Home() {
         <p className="muted">
           Everyone gets the same prompt, except the imposters. Answer it all at once by raising a
           hand, pointing, holding up fingers, grabbing something or acting it out, then vote out
-          whoever is bluffing.
+          whoever is bluffing. The final set is written: the imposter gets a slightly different
+          prompt.
         </p>
       </header>
 
@@ -83,7 +87,11 @@ export default function Home() {
         <h2>Host a game</h2>
         <p className="muted small">Open this on the TV or laptop everyone can see.</p>
         <Stepper label="Imposters" value={imposters} onChange={setImposters} min={1} max={MAX_IMPOSTERS} />
-        <Stepper label="Rounds" value={rounds} onChange={setRounds} min={1} max={MAX_ROUNDS} />
+        <Stepper label="Sets" value={sets} onChange={setSets} min={1} max={MAX_SETS} />
+        <p className="muted small">
+          Each set is up to three rounds with the same imposter{imposters > 1 ? "s" : ""}. Voting out an imposter
+          ends the set early. The last set is always the written one.
+        </p>
         {modes && (
           <div className="mode-picker" role="group" aria-label="Game modes">
             <span>Game modes</span>
@@ -105,9 +113,9 @@ export default function Home() {
             </div>
             <p className="muted small">
               {enabled.length > 1
-                ? "Before each round, a player takes a turn picking the mode."
+                ? "Before each set, a player takes a turn picking the mode."
                 : enabled.length === 1
-                  ? "Every round uses this mode."
+                  ? "Every set but the last uses this mode."
                   : "Pick at least one mode."}
             </p>
           </div>
@@ -116,6 +124,7 @@ export default function Home() {
           <Stepper label="Time to pick the mode" value={chooseSeconds} onChange={setChooseSeconds} min={MIN_TIMER} max={MAX_TIMER} step={TIMER_STEP} unit="s" />
         )}
         <Stepper label="Time to read" value={readSeconds} onChange={setReadSeconds} min={MIN_TIMER} max={MAX_TIMER} step={TIMER_STEP} unit="s" />
+        <Stepper label="Time to write" value={writeSeconds} onChange={setWriteSeconds} min={MIN_TIMER} max={MAX_TIMER} step={TIMER_STEP} unit="s" />
         <Stepper label="Time to vote" value={voteSeconds} onChange={setVoteSeconds} min={MIN_TIMER} max={MAX_TIMER} step={TIMER_STEP} unit="s" />
         <Stepper label="Results before next round" value={resultsSeconds} onChange={setResultsSeconds} min={MIN_TIMER} max={MAX_TIMER} step={TIMER_STEP} unit="s" />
         <p className="muted small">Needs at least {imposters + 2} players.</p>

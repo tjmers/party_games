@@ -55,7 +55,11 @@ input {
   font: inherit; font-size: 1.1rem; color: var(--text); background: var(--bg-sunken);
   border: 1px solid var(--border); border-radius: 12px; padding: 0.8rem 1rem; flex: 1; min-width: 0;
 }
-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+textarea {
+  font: inherit; font-size: 1.1rem; color: var(--text); background: var(--bg-sunken);
+  border: 1px solid var(--border); border-radius: 12px; padding: 0.8rem 1rem; width: 100%; resize: vertical;
+}
 
 /* Buttons */
 .btn {
@@ -120,6 +124,7 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .verdict { font-size: clamp(1.6rem, 4vw, 2.75rem); font-weight: 900; padding: 0.4rem 1.2rem; border-radius: var(--radius); margin-bottom: 0.75rem; animation: pop 0.4s ease-out; }
 .verdict-caught { background: var(--good); color: #002814; }
 .verdict-escaped { background: var(--danger); color: #1b0006; }
+.verdict-neutral { background: var(--bg-raised); border: 1px solid var(--border); }
 .prompt { font-size: 1.6rem; font-weight: 700; margin-bottom: 0.75rem; }
 .imposters { font-size: 2rem; font-weight: 900; color: var(--danger); margin-bottom: 1rem; }
 .tally { list-style: none; padding: 0; margin: 0; width: 100%; display: flex; flex-direction: column; gap: 0.5rem; }
@@ -195,3 +200,23 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .mode-emoji { font-size: 2.5rem; line-height: 1; }
 .mode-banner { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 700; padding: 0.3em 0.9em; border-radius: 999px; background: #ffcc3322; border: 1px solid var(--accent); align-self: center; }
 .secret-how { font-weight: 600; }
+
+/* Sets, scores and written answers */
+.set-summary { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 0.5rem; margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--border); }
+.scoreboard { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; align-items: center; gap: 0.2em; }
+.scoreboard li { display: flex; align-items: baseline; gap: 0.5em; line-height: 1.1; animation: pop 0.4s ease-out both; }
+.scoreboard li:first-child .score-name { color: var(--accent); }
+.score-name { font-weight: 900; overflow-wrap: anywhere; }
+.score-points { font-size: max(0.85rem, 0.45em); color: var(--muted); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.result-compact .scoreboard { font-size: 0.75em; }
+
+.voting-prompt { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 0.25rem; width: 100%; }
+.voting-prompt .prompt { margin-bottom: 0.25rem; }
+.answers { list-style: none; padding: 0; margin: 0; width: 100%; max-width: 46rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.6rem; }
+.answers li { background: var(--bg-raised); border: 1px solid var(--border); border-radius: 12px; padding: 0.6rem 0.9rem; display: flex; flex-direction: column; text-align: left; gap: 0.15rem; }
+.answer-name { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 700; }
+.answer-text { font-weight: 700; font-size: 1.15rem; overflow-wrap: anywhere; }
+.tv .answer-text { font-size: 1.5rem; }
+.phone .voting-prompt .prompt { font-size: 1.2rem; }
+.phone .answers { grid-template-columns: 1fr; }
+.secret-prompt { font-size: 1.4rem; font-weight: 800; }

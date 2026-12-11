@@ -48,6 +48,13 @@ export const MODES: Record<Mode, ModeDisplay> = {
     bluff: "Everyone else will act something out. Blend in!",
     go: "Act it out!",
   },
+  written: {
+    emoji: "✍️",
+    name: "Write an answer",
+    how: "Write a short answer on your phone.",
+    bluff: "Your prompt is a little different from everyone else's. Write something that blends in!",
+    go: "Answers are in!",
+  },
 };
 
 export const modeLabel = (mode: Mode) => `${MODES[mode].emoji} ${MODES[mode].name}`;

@@ -47,6 +47,9 @@ export const api = {
     request<RoundView>("POST", `${imposter(gameId)}/rounds/current/mode`, { player_id: playerId, mode }),
   markReady: (gameId: string, playerId: string) =>
     request<RoundView>("POST", `${imposter(gameId)}/rounds/current/ready`, { player_id: playerId }),
+  /** Write (or rewrite) an answer in a written round, which also marks the player ready. */
+  submitAnswer: (gameId: string, playerId: string, text: string) =>
+    request<RoundView>("POST", `${imposter(gameId)}/rounds/current/answer`, { player_id: playerId, text }),
   /** Choose whom to vote for without submitting. Submitted automatically if voting runs out. */
   selectVote: (gameId: string, voterId: string, targetId: string) =>
     request<RoundView>("PUT", `${imposter(gameId)}/rounds/current/selection`, {

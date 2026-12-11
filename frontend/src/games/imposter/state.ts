@@ -70,8 +70,13 @@ export function reduce(state: ImposterState, event: Action): ImposterState {
         round: {
           round_number: event.round_number,
           phase: event.phase,
+          set_number: event.set_number,
+          round_in_set: event.round_in_set,
           chooser_id: event.chooser_id,
+          choices: event.choices,
           mode: event.mode,
+          prompt: null,
+          answers: [],
           deadline: event.deadline,
           answer_at: null,
           ready_ids: [],
@@ -88,6 +93,7 @@ export function reduce(state: ImposterState, event: Action): ImposterState {
       return withRound(state, event.round_number, (round) => ({
         ...round,
         phase: "answering",
+        choices: [],
         mode: event.mode,
         deadline: event.deadline,
         answer_at: null,
@@ -113,6 +119,8 @@ export function reduce(state: ImposterState, event: Action): ImposterState {
         ...round,
         phase: "voting",
         deadline: event.deadline,
+        prompt: event.prompt,
+        answers: event.answers,
       }));
 
     case "vote_cast": {
@@ -162,10 +170,19 @@ export function minPlayers(game: GameDetail): number {
   return game.settings.num_imposters + 2;
 }
 
-/** "Round 2 of 5". */
-export function roundLabel(game: GameDetail, roundNumber: number): string {
-  return `Round ${roundNumber} of ${game.settings.num_rounds}`;
+/** Whether a set is the game's last, written one. */
+export function isFinalSet(game: GameDetail, setNumber: number): boolean {
+  return setNumber >= game.settings.num_sets;
 }
+
+/** "Set 2 of 4 · Round 1 of 3", or "Final set · Round 2 of 3". */
+export function roundLabel(game: GameDetail, round: { set_number: number; round_in_set: number }): string {
+  const set = isFinalSet(game, round.set_number) ? "Final set" : `Set ${round.set_number} of ${game.settings.num_sets}`;
+  return `${set} · Round ${round.round_in_set} of ${ROUNDS_PER_SET}`;
+}
+
+/** The most rounds in a set (mirrors the backend). */
+export const ROUNDS_PER_SET = 3;
 
 export function playerName(game: GameDetail | null, id: string): string {
   return game?.players.find((p) => p.id === id)?.name ?? "?";

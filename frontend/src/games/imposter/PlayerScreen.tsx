@@ -1,4 +1,4 @@
-import { useRef, useState, type Dispatch } from "react";
+import { useRef, useState, type Dispatch, type FormEvent } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { ApiError, api, socketPaths } from "../../api/client";
 import type { Assignment, GameDetail, Mode, Player, RoundView } from "../../api/types";
@@ -8,10 +8,13 @@ import { useImposterGame } from "../../hooks/useImposterGame";
 import { session } from "../../lib/session";
 import { MODES, modeLabel } from "./modes";
 import { ResultPanel } from "./Result";
-import { type Action, playerName, roundLabel } from "./state";
+import { type Action, isFinalSet, playerName, roundLabel } from "./state";
+import { VotingPrompt } from "./VotingPrompt";
 import { Countdown, TimeLeft, secondsLeft, useNow } from "./Timers";
 
 const UNKNOWN_PLAYER = "unknown-player";
+/** The longest answer the server accepts. */
+const MAX_ANSWER_CHARS = 200;
 
 type Run = (name: string, action: () => Promise<unknown>) => Promise<boolean>;
 
@@ -47,7 +50,6 @@ export default function PlayerScreen() {
     body = (
       <div className="stack">
         <h1 className="center">Game over</h1>
-        {round?.result && <MyOutcome round={round} playerId={playerId} />}
         {round?.result && <ResultPanel game={game} result={round.result} compact />}
         <p className="muted center">Thanks for playing!</p>
         <Link className="btn btn-primary btn-lg" to="/">
@@ -71,18 +73,22 @@ export default function PlayerScreen() {
     );
   } else if (round.phase === "choosing") {
     const choosing = round.chooser_id === playerId;
+    const choices = round.choices.length > 0 ? round.choices : game.settings.modes;
     body = (
       <div className="stack">
         <div className="row spread">
-          <p className="label">{roundLabel(game, round.round_number)}</p>
+          <p className="label">{roundLabel(game, round)}</p>
           <TimeLeft deadline={round.deadline} now={now} total={game.settings.choose_seconds} />
         </div>
         {choosing ? (
           <>
             <h2>Your turn: pick the game</h2>
-            <p className="muted small">Everyone answers this round's prompt this way. If time runs out, one is picked at random.</p>
+            <p className="muted small">
+              Everyone answers this set's prompts this way, for up to three rounds. If time runs out, one is picked at
+              random.
+            </p>
             <ul className="mode-grid">
-              {game.settings.modes.map((mode) => (
+              {choices.map((mode) => (
                 <li key={mode}>
                   <Button
                     variant="secondary"
@@ -103,7 +109,7 @@ export default function PlayerScreen() {
           <>
             <h2>{round.chooser_id ? playerName(game, round.chooser_id) : "Someone"} is picking the game…</h2>
             <div className="mode-chips">
-              {game.settings.modes.map((mode) => (
+              {choices.map((mode) => (
                 <span key={mode} className="mode-chip">
                   {modeLabel(mode)}
                 </span>
@@ -116,17 +122,22 @@ export default function PlayerScreen() {
   } else if (round.phase === "answering" && round.answer_at !== null) {
     body = (
       <div className="stack">
-        <p className="label">{roundLabel(game, round.round_number)}</p>
+        <p className="label">{roundLabel(game, round)}</p>
         <Countdown answerAt={round.answer_at} now={now} mode={round.mode} />
       </div>
     );
   } else if (round.phase === "answering") {
     const ready = round.ready_ids.includes(playerId);
+    const written = round.mode === "written";
     body = (
       <div className="stack">
         <div className="row spread">
-          <p className="label">{roundLabel(game, round.round_number)}</p>
-          <TimeLeft deadline={round.deadline} now={now} total={game.settings.read_seconds} />
+          <p className="label">{roundLabel(game, round)}</p>
+          <TimeLeft
+            deadline={round.deadline}
+            now={now}
+            total={written ? game.settings.write_seconds : game.settings.read_seconds}
+          />
         </div>
         {round.mode && <span className="mode-banner">{modeLabel(round.mode)}</span>}
         {round.assignment ? (
@@ -134,7 +145,16 @@ export default function PlayerScreen() {
         ) : (
           <Loading label="Getting your prompt…" />
         )}
-        {ready ? (
+        {written ? (
+          <AnswerForm
+            key={round.round_number}
+            ready={ready}
+            readyCount={round.ready_ids.length}
+            total={round.total_players}
+            pending={pending === "answer"}
+            onSubmit={(text) => run("answer", () => api.submitAnswer(gameId, playerId, text))}
+          />
+        ) : ready ? (
           <p className="ready-note">
             You're ready. Waiting for the others ({round.ready_ids.length} / {round.total_players})…
           </p>
@@ -144,7 +164,9 @@ export default function PlayerScreen() {
           </Button>
         )}
         <p className="muted small center">
-          When everyone's ready or time runs out, a countdown starts. On zero, everyone answers at once.
+          {written
+            ? "When everyone has answered or time runs out, voting starts and everyone's answers are shown."
+            : "When everyone's ready or time runs out, a countdown starts. On zero, everyone answers at once."}
         </p>
       </div>
     );
@@ -165,10 +187,16 @@ export default function PlayerScreen() {
   } else {
     body = (
       <div className="stack">
-        {round.result && <MyOutcome round={round} playerId={playerId} />}
         {round.result && <ResultPanel game={game} result={round.result} compact />}
         {round.deadline !== null && (
-          <p className="muted center">Next round in {secondsLeft(round.deadline, now)}s</p>
+          <p className="muted center">
+            {round.result?.ends_set
+              ? isFinalSet(game, round.set_number + 1)
+                ? "The final set"
+                : "The next set"
+              : "The next round"}{" "}
+            starts in {secondsLeft(round.deadline, now)}s
+          </p>
         )}
       </div>
     );
@@ -209,6 +237,13 @@ function SecretCard({ assignment, mode }: { assignment: Assignment; mode: Mode |
         <>
           <span className="secret-icon" aria-hidden>👆</span>
           <span>Press and hold to see your prompt</span>
+        </>
+      ) : assignment.is_imposter && assignment.prompt ? (
+        <>
+          <span className="secret-title">You're the imposter</span>
+          <span className="label">Your prompt</span>
+          <span className="secret-prompt"><PromptText text={assignment.prompt} /></span>
+          {display && <span className="secret-how">{display.bluff}</span>}
         </>
       ) : assignment.is_imposter ? (
         <>
@@ -276,10 +311,11 @@ function Voting({
   return (
     <div className="stack">
       <div className="row spread">
-        <p className="label">{roundLabel(game, round.round_number)}</p>
+        <p className="label">{roundLabel(game, round)}</p>
         <TimeLeft deadline={round.deadline} now={now} total={game.settings.vote_seconds} />
       </div>
       <h2>Who's the imposter?</h2>
+      <VotingPrompt game={game} round={round} />
       <p className="muted small">
         {submitted
           ? "Your vote is in."
@@ -318,20 +354,49 @@ function Voting({
   );
 }
 
-function MyOutcome({ round, playerId }: { round: RoundView; playerId: string }) {
-  const result = round.result!;
-  const wasImposter = result.imposter_ids.includes(playerId);
-  const myVote = result.votes.find((v) => v.voter_id === playerId)?.target_id;
+/** A written round's answer box. The answer can be changed until writing ends. */
+function AnswerForm({
+  ready,
+  readyCount,
+  total,
+  pending,
+  onSubmit,
+}: {
+  ready: boolean;
+  readyCount: number;
+  total: number;
+  pending: boolean;
+  onSubmit: (text: string) => Promise<boolean>;
+}) {
+  const [text, setText] = useState("");
+  const [sent, setSent] = useState<string | null>(null);
+  const trimmed = text.trim();
 
-  let text: string;
-  if (wasImposter) {
-    text = result.imposters_caught && result.most_voted.includes(playerId) ? "You were caught!" : "You fooled them!";
-  } else if (!myVote) {
-    text = "You didn't vote this round.";
-  } else {
-    text = result.imposter_ids.includes(myVote) ? "You spotted the imposter!" : "You were fooled!";
-  }
-  return <div className={`my-outcome ${wasImposter ? "my-outcome-imposter" : ""}`}>{text}</div>;
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (await onSubmit(trimmed)) setSent(trimmed);
+  };
+
+  return (
+    <form className="stack answer-form" onSubmit={submit}>
+      <textarea
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        maxLength={MAX_ANSWER_CHARS}
+        rows={3}
+        placeholder="Your answer"
+        aria-label="Your answer"
+      />
+      {ready && (
+        <p className="ready-note">
+          Answer in ✓ Waiting for the others ({readyCount} / {total})…
+        </p>
+      )}
+      <Button size="lg" type="submit" pending={pending} disabled={!trimmed || trimmed === sent}>
+        {ready ? "Change answer" : "Submit answer"}
+      </Button>
+    </form>
+  );
 }
 
 async function checkPlayer(gameId: string, playerId: string | null): Promise<string | null> {

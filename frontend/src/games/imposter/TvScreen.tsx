@@ -7,7 +7,8 @@ import { useAction } from "../../hooks/useAction";
 import { useImposterGame } from "../../hooks/useImposterGame";
 import { MODES, modeLabel } from "./modes";
 import { ResultPanel } from "./Result";
-import { minPlayers, playerName, roundLabel } from "./state";
+import { isFinalSet, minPlayers, playerName, roundLabel } from "./state";
+import { VotingPrompt } from "./VotingPrompt";
 import { Countdown, TimeLeft, secondsLeft, useNow } from "./Timers";
 
 /** The shared screen. Uses the TV socket, which never carries secrets. */
@@ -37,7 +38,7 @@ export default function TvScreen() {
         <h1 className="huge">Game over</h1>
         {round?.result && (
           <>
-            <p className="label">{roundLabel(game, round.round_number)} results</p>
+            <p className="label">{roundLabel(game, round)} results</p>
             <ResultPanel game={game} result={round.result} />
           </>
         )}
@@ -52,12 +53,12 @@ export default function TvScreen() {
   } else if (round.phase === "choosing") {
     body = (
       <div className="stack center">
-        <p className="label">{roundLabel(game, round.round_number)}</p>
+        <p className="label">{roundLabel(game, round)}</p>
         <h1 className="huge">{round.chooser_id ? playerName(game, round.chooser_id) : "Someone"} is picking the game</h1>
-        <p className="lead">Check your phone if it's you!</p>
+        <p className="lead">Check your phone if it's you! The game is played for up to three rounds.</p>
         <TimeLeft deadline={round.deadline} now={now} total={game.settings.choose_seconds} />
         <ul className="mode-grid">
-          {game.settings.modes.map((mode) => (
+          {(round.choices.length > 0 ? round.choices : game.settings.modes).map((mode) => (
             <li key={mode} className="mode-option card">
               <span className="mode-emoji" aria-hidden>{MODES[mode].emoji}</span>
               <strong>{MODES[mode].name}</strong>
@@ -69,21 +70,32 @@ export default function TvScreen() {
   } else if (round.phase === "answering" && round.answer_at !== null) {
     body = (
       <Centered>
-        <p className="label">{roundLabel(game, round.round_number)}</p>
+        <p className="label">{roundLabel(game, round)}</p>
         <Countdown answerAt={round.answer_at} now={now} mode={round.mode} />
       </Centered>
     );
   } else if (round.phase === "answering") {
+    const written = round.mode === "written";
     body = (
       <div className="stack center">
-        <p className="label">{roundLabel(game, round.round_number)}</p>
+        <p className="label">{roundLabel(game, round)}</p>
         {round.mode && <span className="mode-banner">{modeLabel(round.mode)}</span>}
-        <h1 className="huge">Check your phone</h1>
+        <h1 className="huge">{written ? "Write your answer on your phone" : "Check your phone"}</h1>
         <p className="lead">
-          Read your prompt and press ready. Then on the countdown, everyone answers at once
-          {round.mode ? `: ${MODES[round.mode].how.replace(/\.$/, "").toLowerCase()}` : ""}.
+          {written ? (
+            "Everyone's answers are shown when voting starts. The imposter's prompt is a little different!"
+          ) : (
+            <>
+              Read your prompt and press ready. Then on the countdown, everyone answers at once
+              {round.mode ? `: ${MODES[round.mode].how.replace(/\.$/, "").toLowerCase()}` : ""}.
+            </>
+          )}
         </p>
-        <TimeLeft deadline={round.deadline} now={now} total={game.settings.read_seconds} />
+        <TimeLeft
+          deadline={round.deadline}
+          now={now}
+          total={written ? game.settings.write_seconds : game.settings.read_seconds}
+        />
         <ul className="player-grid">
           {game.players.map((p) => {
             const ready = round.ready_ids.includes(p.id);
@@ -96,15 +108,16 @@ export default function TvScreen() {
           })}
         </ul>
         <p className="muted">
-          {round.ready_ids.length} / {round.total_players} ready
+          {round.ready_ids.length} / {round.total_players} {written ? "answered" : "ready"}
         </p>
       </div>
     );
   } else if (round.phase === "voting") {
     body = (
       <div className="stack center">
-        <p className="label">{roundLabel(game, round.round_number)}</p>
+        <p className="label">{roundLabel(game, round)}</p>
         <h1 className="huge">Who's the imposter?</h1>
+        <VotingPrompt game={game} round={round} />
         <p className="lead">Vote on your phone</p>
         <TimeLeft deadline={round.deadline} now={now} total={game.settings.vote_seconds} />
         <ul className="player-grid">
@@ -129,11 +142,18 @@ export default function TvScreen() {
   } else {
     body = (
       <div className="stack center">
-        <p className="label">{roundLabel(game, round.round_number)} results</p>
+        <p className="label">{roundLabel(game, round)} results</p>
         {round.result && <ResultPanel game={game} result={round.result} />}
         {round.deadline !== null && (
           <div className="row center">
-            <p className="lead">Next round in {secondsLeft(round.deadline, now)}s</p>
+            <p className="lead">
+              {round.result?.ends_set
+                ? isFinalSet(game, round.set_number + 1)
+                  ? "The final set"
+                  : "The next set"
+                : "The next round"}{" "}
+              starts in {secondsLeft(round.deadline, now)}s
+            </p>
             <Button variant="secondary" onClick={act("start", () => api.startRound(gameId))} pending={pending === "start"}>
               Start now
             </Button>
@@ -148,7 +168,7 @@ export default function TvScreen() {
       <header className="topbar">
         <span className="logo small">Imposter</span>
         <span className="muted small">
-          {game.players.length} players · {game.settings.num_imposters} imposter{game.settings.num_imposters > 1 ? "s" : ""} · {game.settings.num_rounds} round{game.settings.num_rounds > 1 ? "s" : ""} · {game.settings.read_seconds}s to read · {game.settings.vote_seconds}s to vote
+          {game.players.length} players · {game.settings.num_imposters} imposter{game.settings.num_imposters > 1 ? "s" : ""} · {game.settings.num_sets} set{game.settings.num_sets > 1 ? "s" : ""} · {game.settings.read_seconds}s to read · {game.settings.vote_seconds}s to vote
         </span>
         {!finished && <ConnectionDot connected={connected} />}
       </header>
